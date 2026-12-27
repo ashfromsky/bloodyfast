@@ -42,5 +42,8 @@ jobs:
           ln -sfn "$HOME/.blood/v${BLOOD_VERSION}/blood" "$HOME/.blood/bin/blood"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch locked packages
+        run: blood pkg fetch
+
       - name: Check, lint, and test
         run: ./scripts/check.sh
