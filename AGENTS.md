@@ -46,9 +46,12 @@ Load only what matches the current task — never guess Blood syntax or APIs by 
 - **Manifest:** `package.blood` (locked in `package.lock`; update deps via `blood pkg add/remove/lock`).
 - **Sources:** `src/` (`namespace bloodyfast`, including subfolders such as `src/openapi/`).
 - **Tests:** sibling `*_tests.blood` files under `src/`.
+- **Benchmarks & test tasks:** `benchmarks/` (`bloodyfast_benchmarks` workspace member) — canonical reference API (`reference_api.blood`), benchmarks (`app_bench.blood`), golden checksums (`sums.tsv`), executable acceptance tasks (`tasks_tests.blood`), and task catalog (`TASKS.md`).
 - **Docs:** `docs/fastapi-parity.md`.
 - **Scripts:**
-  - `./scripts/check.sh` — runs `blood --version`, `blood check`, `blood lint`, and `blood test`.
+  - `./scripts/check.sh` — runs `blood --version`, `blood check`, `blood lint`, and `blood test` (includes `benchmarks/tasks_tests.blood`).
+  - `./scripts/bench.sh` — runs `blood bench benchmarks --sums benchmarks/sums.tsv` and fails on any crash, assertion failure, or checksum mismatch.
+  - `./scripts/install-hooks.sh` — enables `.githooks/pre-push` (`check.sh` + `bench.sh` before `git push`).
   - `./scripts/sync-blood.sh [vX.Y.Z]` — updates `.reference/blood` and re-vendors `.agents/skills/blood/`.
 - **Direct CLI commands:** `blood check`, `blood lint`, `blood test` (inner loop: `blood test -k <name>`), `blood guide [topic]`, `blood map --sig <path>`, `blood show --docs <sym>`.
 
@@ -78,10 +81,19 @@ Follow **flat `namespace bloodyfast` + vertical feature modules + unidirectional
 - **In-memory HTTP tests only:** Test all endpoints and middleware via `provide { ..., http.Call.Loopback }` or `http.call` / `http.call_req` + `http.TestReq` with zero real sockets.
 - **No stubs or speculative code:** Every step must compile cleanly and pass `blood check`, `blood lint`, and `blood test`.
 
+## Benchmarks & Test Tasks Rule (MANDATORY for all features)
+
+`benchmarks/` is the **canonical reference implementation** showing idiomatic `bloodyfast` usage and acting as a CI release gate:
+
+1. **Every new or changed feature must update benchmarks:** Extend `benchmarks/reference_api.blood` (when usage/API evolves) and add or extend a `pub fn bench_*(mut b: std.perf.Bencher) -> u64` in `benchmarks/app_bench.blood` with a deterministic FNV-1a checksum (`--sums` compatible; zero `needs`/`fails`, use `provide { ... }` inside the function).
+2. **Every new or changed feature must update test tasks:** Add or update executable acceptance assertions in `benchmarks/tasks_tests.blood` and keep `benchmarks/TASKS.md` aligned with `docs/fastapi-parity.md`.
+3. **Golden checksums are explicit:** Update `benchmarks/sums.tsv` only when changing behavior/output intentionally; never edit it to silence an unexpected regression.
+4. **CI enforcement:** Both `./scripts/check.sh` and `./scripts/bench.sh` run on every push and pull request; failures block merging/CI green status.
+
 ## Workflow & Safety
 
 - Check `git status` before editing; preserve unrelated user changes.
-- Verify every change with `./scripts/check.sh` (or `blood check` + `blood test` at minimum) on Blood `v0.0.25`.
+- Verify every change with `./scripts/check.sh && ./scripts/bench.sh` on Blood `v0.0.25`.
 - Never run `git push`, `git reset --hard`, destructive `git clean`, or history rewrites without explicit user approval.
 - Never hardcode, print, or log secrets/keys/tokens/PII.
 - Never claim checks passed without executing them and inspecting exit codes/output.

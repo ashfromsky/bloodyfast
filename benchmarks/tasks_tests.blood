@@ -1,0 +1,133 @@
+/// Acceptance test tasks validating the canonical `bloodyfast` reference application.
+namespace bloodyfast_bench
+
+priv fn obj_get(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? std.json.Value.Null
+}
+
+test "task 01: multi-router CRUD, query struct, header, repeated query params, and HTTP statuses" {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let got = http.call_req(
+                http.TestReq.get("/items/42?limit=10&cursor=abc").header("X-Tenant", "acme"),
+            )
+            assert got.status == 200u16
+            let item: Item = got.json<Item>()?
+            assert item == Item { id: 42u64, name: "item-42", tenant: "acme", limit: 10u64, cursor: .Some("abc") }
+
+            let created = http.call_req(
+                http.TestReq.post("/items").json<CreateItem>(CreateItem { name: "widget" }),
+            )
+            assert created.status == 201u16
+            let created_item: Item = created.json<Item>()?
+            assert created_item.id == 100u64 && created_item.name == "widget"
+
+            let deleted = http.call_req(http.TestReq.delete("/items/42"))
+            assert deleted.status == 204u16
+
+            let missing_item = http.call_req(
+                http.TestReq.get("/items/999").header("X-Tenant", "acme"),
+            )
+            assert missing_item.status == 404u16
+
+            let missing_del = http.call_req(http.TestReq.delete("/items/999"))
+            assert missing_del.status == 404u16
+
+            let searched = http.call_req(
+                http.TestReq.get("/search?tag=fast&tag=blood&verbose=true"),
+            )
+            assert searched.status == 200u16
+            let counts: std.Map<str, u64> = searched.json<std.Map<str, u64>>()?
+            assert counts.lookup("fast") == .Some(2u64)
+            assert counts.lookup("blood") == .Some(2u64)
+        }
+    }
+}
+
+test "task 02: OpenAPI 3.1 schema exposes multi-router paths, servers, tags, and component refs" {
+    let raw: str = reference_fastapi().openapi()
+    let doc: std.json.Value = std.json.Value.parse(raw)?
+    assert obj_get(doc, "openapi").as_str() == .Some("3.1.0")
+    assert obj_get(obj_get(doc, "info"), "title").as_str() == .Some("BloodyFast Reference API")
+
+    let servers = obj_get(doc, "servers")
+    assert servers.len() == 1
+    assert obj_get(servers.at(0)?, "url").as_str() == .Some("https://api.example.com")
+
+    let tags = obj_get(doc, "tags")
+    assert tags.len() == 2
+
+    let paths = obj_get(doc, "paths")
+    assert obj_get(obj_get(paths, "/items/{id}"), "get").is_object()
+    assert obj_get(obj_get(paths, "/items/{id}"), "delete").is_object()
+    assert obj_get(obj_get(paths, "/items"), "post").is_object()
+    assert obj_get(obj_get(paths, "/search"), "get").is_object()
+
+    let schemas = obj_get(obj_get(doc, "components"), "schemas")
+    assert obj_get(schemas, "Item").is_object()
+    assert obj_get(schemas, "CreateItem").is_object()
+    assert obj_get(schemas, "ItemFilter").is_object()
+    assert obj_get(schemas, "ProblemDetails").is_object()
+}
+
+test "task 03: docs endpoints serve Swagger UI, ReDoc, and enforce 404/405 semantics" {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let spec = http.call_req(http.TestReq.get("/openapi.json"))
+            assert spec.status == 200u16
+            assert spec.content_type() == .Some("application/json")
+            assert spec.body_text()?.contains("\"openapi\":\"3.1.0\"")
+
+            let docs = http.call_req(http.TestReq.get("/docs"))
+            assert docs.status == 200u16
+            let docs_body = docs.body_text()?
+            assert docs_body.contains("SwaggerUIBundle")
+            assert docs_body.contains("BloodyFast Reference API - Swagger UI")
+
+            let redoc = http.call_req(http.TestReq.get("/redoc"))
+            assert redoc.status == 200u16
+            let redoc_body = redoc.body_text()?
+            assert redoc_body.contains("<redoc spec-url=\"/openapi.json\"></redoc>")
+
+            assert http.call_req(http.TestReq.post("/docs")).status == 405u16
+            assert http.call_req(http.TestReq.get("/does-not-exist")).status == 404u16
+        }
+    }
+}
+
+test "task 04: Scalar UI and XSS-safe Swagger customization render safely" {
+    let scalar = bloodyfast.scalar_html(bloodyfast.ScalarConfig {
+        title: "BloodyFast Reference API - API Reference",
+        openapi_url: "/openapi.json",
+    }).into_str()
+    assert scalar.contains("data-url=\"/openapi.json\"")
+    assert scalar.contains("@scalar/api-reference")
+
+    let oauth = std.json.object()
+    oauth.push("appName", std.json.Value.Str { value: "Bench</script>App" })
+    let swagger = bloodyfast.swagger_ui_html(bloodyfast.SwaggerUiConfig {
+        title: "<b>Title</b>",
+        openapi_url: "/openapi.json?a=1&b=2",
+        init_oauth: .Some(std.json.ObjectBuilder.finish(move oauth)),
+    }).into_str()
+    assert !swagger.contains("Bench</script>App")
+    assert swagger.contains("\\u003c/script\\u003e")
+    assert swagger.contains("&lt;b&gt;Title&lt;/b&gt;")
+    assert swagger.contains("\\u0026b=2")
+}
+
+test "task 05: benchmark checksums remain non-zero and deterministic on repeated calls" {
+    let a = bloodyfast.ApiDoc.new(reference_openapi_config())
+    let b = bloodyfast.ApiDoc.new(reference_openapi_config())
+    for c in reference_contracts() {
+        a = a.with_contract(c.clone())
+        b = b.with_contract(c.clone())
+    }
+    let json_a = a.with_schema<Item>("Item").to_json()
+    let json_b = b.with_schema<Item>("Item").to_json()
+    assert json_a == json_b
+    assert fnv_str(FNV_OFFSET, json_a) != 0u64
+    assert fnv_str(FNV_OFFSET, json_a) == fnv_str(FNV_OFFSET, json_b)
+}

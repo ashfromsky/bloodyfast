@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+echo "==> pre-push: running check, lint, and tests"
+./scripts/check.sh
+
+echo "==> pre-push: running benchmarks and verifying golden checksums"
+./scripts/bench.sh

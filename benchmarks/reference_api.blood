@@ -1,0 +1,185 @@
+/// Canonical reference application demonstrating idiomatic `bloodyfast` usage.
+namespace bloodyfast_bench
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Item {
+    pub id: u64,
+    pub name: str,
+    pub tenant: str,
+    pub limit: u64 = 20,
+    pub cursor: Option<str> = .None,
+}
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct CreateItem {
+    pub name: str,
+}
+
+@derive(http.Query, std.Json, std.JsonSchema, Eq, Show)
+pub struct ItemFilter {
+    pub limit: u64 = 20,
+    pub cursor: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ItemError {
+    NotFound,
+}
+
+impl http.Status for ItemError {
+    fn status(e: Self) -> u16 {
+        match e {
+            ItemError.NotFound => 404u16,
+        }
+    }
+}
+
+@derive(http.Api)
+@http.Api(description: "Manage items")
+pub service ItemsApi {
+    /// Fetch an item by ID with query model and tenant header.
+    @http.get(path: "/{id}", public: true)
+    @http.query_struct(filter)
+    @http.headers(tenant: "X-Tenant")
+    fn get(id: u64, filter: ItemFilter, tenant: str) -> Item fails { ItemError }
+
+    /// Create a new item returning HTTP 201.
+    @http.post(path: "/", status: 201, public: true)
+    fn create(input: CreateItem) -> http.With<Item>
+
+    /// Delete an item by ID.
+    @http.delete(path: "/{id}", public: true)
+    fn remove(id: u64) -> () fails { ItemError }
+}
+
+@derive(http.Api)
+@http.Api(description: "Search items")
+pub service SearchApi {
+    /// Search tags with repeated query params and optional flag.
+    @http.get(path: "/", public: true)
+    @http.query_params(tags: "tag", verbose: "verbose")
+    fn search(tags: Vec<str>, verbose: Option<bool>) -> std.Map<str, u64>
+}
+
+pub layer ItemsApiLive: ItemsApi {
+    fn get(id: u64, filter: ItemFilter, tenant: str) -> Item fails { ItemError } {
+        if id == 999u64 {
+            fail .NotFound
+        }
+        let cursor_owned: Option<str> = match filter.cursor {
+            .Some(c) => .Some(c.clone()),
+            .None => .None,
+        }
+        Item {
+            id,
+            name: "item-${id}",
+            tenant: tenant.clone(),
+            limit: filter.limit,
+            cursor: cursor_owned,
+        }
+    }
+
+    fn create(input: CreateItem) -> http.With<Item> {
+        http.With.created<Item>(Item {
+            id: 100u64,
+            name: input.name.clone(),
+            tenant: "default",
+            limit: 20u64,
+            cursor: .None,
+        })
+    }
+
+    fn remove(id: u64) -> () fails { ItemError } {
+        if id == 999u64 {
+            fail .NotFound
+        }
+    }
+}
+
+pub layer SearchApiLive: SearchApi {
+    fn search(tags: Vec<str>, verbose: Option<bool>) -> std.Map<str, u64> {
+        let counts: std.Map<str, u64> = std.Map.new<str, u64>()
+        let weight: u64 = match verbose {
+            .Some(true) => 2u64,
+            _ => 1u64,
+        }
+        for tag in tags {
+            counts.insert(tag.clone(), weight)
+        }
+        counts
+    }
+}
+
+@derive(http.Api)
+pub service ReferenceApi {
+    @http.mount(path: "/items")
+    fn items(mut r: http.At<ItemsApi.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/search")
+    fn search(mut r: http.At<SearchApi.Http.Routes>) -> http.Response
+}
+
+pub layer ReferenceApiLive: ReferenceApi {
+    fn items(mut r: http.At<ItemsApi.Http.Routes>) -> http.Response {
+        provide { ItemsApiLive } { ItemsApi.Http.handle(mut r) }
+    }
+
+    fn search(mut r: http.At<SearchApi.Http.Routes>) -> http.Response {
+        provide { SearchApiLive } { SearchApi.Http.handle(mut r) }
+    }
+}
+
+pub fn reference_openapi_config() -> bloodyfast.OpenApiConfig {
+    bloodyfast.OpenApiConfig {
+        title: "BloodyFast Reference API",
+        version: "0.1.0",
+        description: "Canonical reference service for benchmarks and acceptance tasks.",
+        servers: [
+            bloodyfast.OpenApiServer { url: "https://api.example.com", description: "Production" },
+        ],
+        tags: [
+            bloodyfast.OpenApiTag { name: "ItemsApi", description: "Item CRUD operations" },
+            bloodyfast.OpenApiTag { name: "SearchApi", description: "Tag search operations" },
+        ],
+    }
+}
+
+priv fn prefix_contract(prefix: str, move c: http.ApiContract) -> http.ApiContract {
+    let eps: Vec<http.EndpointContract> = []
+    for ep in c.endpoints {
+        let next = ep.clone()
+        next.path = if ep.path == "/" { prefix.clone() } else { "${prefix}${ep.path}" }
+        eps.push(move next)
+    }
+    http.ApiContract {
+        name: c.name.clone(),
+        prefix: prefix.clone(),
+        summary: c.summary.clone(),
+        endpoints: eps,
+    }
+}
+
+pub fn reference_contracts() -> Vec<http.ApiContract> {
+    [
+        prefix_contract("/items", ItemsApi.Http.contract()),
+        prefix_contract("/search", SearchApi.Http.contract()),
+    ]
+}
+
+pub fn reference_fastapi() -> bloodyfast.FastApi {
+    let app = bloodyfast.FastApi {
+        openapi: reference_openapi_config(),
+        docs: bloodyfast.DocsConfig { docs_ui: .Swagger },
+    }
+    for c in move reference_contracts() {
+        app = app.include_router(move c)
+    }
+    app
+        .with_schema<Item>("Item")
+        .with_schema<CreateItem>("CreateItem")
+        .with_schema<ItemFilter>("ItemFilter")
+}
+
+pub fn build_reference_app() -> bloodyfast.BuiltDocs {
+    reference_fastapi().build()
+}
