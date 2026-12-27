@@ -1,0 +1,107 @@
+namespace bloodyfast
+
+test "validation: accumulates multiple field errors in a single pass and serializes 422 JSON" {
+    let v = Validator.new()
+    let name: str = ""
+    let short_code: str = "ab"
+    let long_tag: str = "abcdef"
+    let price: f64 = -1.5
+    let qty: i64 = 0
+    let discount: i64 = 120
+    let tags: Vec<str> = []
+    let extra: Vec<i64> = [1, 2, 3]
+
+    v.non_empty(["body", "name"], name)
+    v.min_len(["body", "code"], short_code, 3u64)
+    v.max_len(["body", "tag"], long_tag, 4u64)
+    v.gt(["body", "price"], price, 0.0)
+    v.ge(["query", "qty"], qty, 1i64)
+    v.lt(["query", "discount"], discount, 100i64)
+    v.le(["query", "pct"], discount, 100i64)
+    v.in_range(["query", "page"], 0i64, 1i64, 50i64)
+    v.min_items(["body", "tags"], tags.view_of(), 1u64)
+    v.max_items(["body", "extra"], extra.view_of(), 2u64)
+    v.check(["header", "X-Token"], false, "missing token", "missing")
+
+    assert !v.is_ok()
+    assert v.len() == 11u64
+
+    let res: http.Response = v.into_response()
+    assert res.status == 422u16
+    assert res.content_type == http.PROBLEM_MEDIA_TYPE
+
+    let body: str = response_text(res)
+    let parsed: std.json.Value = std.json.Value.parse(body)?
+    assert must_obj_get(parsed, "status").as_u64() == .Some(422u64)
+    assert must_obj_get(parsed, "title").as_str() == .Some("Unprocessable Entity")
+    assert must_obj_get(parsed, "detail").as_str() == .Some("11 validation errors")
+
+    let errs: std.json.Value = must_obj_get(parsed, "errors")
+    assert errs.len() == 11u64
+
+    let e0 = errs.at(0)?
+    assert must_obj_get(e0, "loc").at(0)?.as_str() == .Some("body")
+    assert must_obj_get(e0, "loc").at(1)?.as_str() == .Some("name")
+    assert must_obj_get(e0, "type").as_str() == .Some("value_error.any_str.min_length")
+    assert must_obj_get(e0, "msg").as_str() == .Some("value must not be empty")
+
+    let e3 = errs.at(3)?
+    assert must_obj_get(e3, "loc").at(1)?.as_str() == .Some("price")
+    assert must_obj_get(e3, "type").as_str() == .Some("value_error.number.not_gt")
+
+    let e10 = errs.at(10)?
+    assert must_obj_get(e10, "loc").at(0)?.as_str() == .Some("header")
+    assert must_obj_get(e10, "loc").at(1)?.as_str() == .Some("X-Token")
+    assert must_obj_get(e10, "type").as_str() == .Some("missing")
+    assert must_obj_get(e10, "msg").as_str() == .Some("missing token")
+
+    let decoded: ValidationProblem = std.json.decode<ValidationProblem>(body)?
+    assert decoded.problem.status == .Some(422u16)
+    assert decoded.errors.len() == 11u64
+    assert decoded.errors[3].err_type == "value_error.number.not_gt"
+}
+
+test "validation: passing checks return Ok and handle unicode scalar lengths and NaN" {
+    let v = Validator.new()
+    v.non_empty(["body", "name"], "hi")
+    v.min_len(["body", "emoji"], "αβγ", 3u64)
+    v.max_len(["body", "emoji"], "αβγ", 3u64)
+    v.gt(["body", "price"], 10.0f64, 0.0f64)
+    v.ge(["query", "limit"], 1i64, 1i64)
+    v.lt(["query", "offset"], 4i64, 5i64)
+    v.le(["query", "max"], 5i64, 5i64)
+    v.in_range(["query", "page"], 10i64, 1i64, 50i64)
+    let tags: Vec<str> = ["a", "b"]
+    v.min_items(["body", "tags"], tags.view_of(), 1u64)
+    v.max_items(["body", "tags"], tags.view_of(), 2u64)
+    v.check(["body", "ok"], true, "ignored", "custom")
+
+    assert v.is_ok()
+    assert v.finish().is_ok()
+
+    let nan_v = Validator.new()
+    let nan: f64 = 0.0 / 0.0
+    nan_v.gt(["body", "score"], nan, 0.0)
+    nan_v.in_range(["body", "score2"], nan, 0.0, 1.0)
+    assert nan_v.len() == 2u64
+    let prob = nan_v.finish().err()
+    assert prob is .Some(p) && p.problem.status == .Some(422u16) && p.errors.len() == 2u64
+}
+
+test "validation: ValidationError and ValidationProblem emit valid JsonSchema" {
+    let err_schema: std.json.Value = ValidationError.json_schema()
+    assert must_obj_get(err_schema, "type").as_str() == .Some("object")
+    let err_props = must_obj_get(err_schema, "properties")
+    assert must_obj_get(must_obj_get(err_props, "loc"), "type").as_str() == .Some("array")
+    assert must_obj_get(must_obj_get(err_props, "msg"), "type").as_str() == .Some("string")
+    assert must_obj_get(must_obj_get(err_props, "type"), "type").as_str() == .Some("string")
+
+    let prob_schema: std.json.Value = ValidationProblem.json_schema()
+    assert must_obj_get(prob_schema, "type").as_str() == .Some("object")
+    let prob_props = must_obj_get(prob_schema, "properties")
+    assert must_obj_get(prob_props, "status").is_object()
+    assert must_obj_get(prob_props, "title").is_object()
+    let errors_prop = must_obj_get(prob_props, "errors")
+    assert must_obj_get(errors_prop, "type").as_str() == .Some("array")
+    assert must_obj_get(must_obj_get(errors_prop, "items"), "type").as_str() == .Some("object")
+}
