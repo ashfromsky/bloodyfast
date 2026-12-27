@@ -1,73 +1,72 @@
 # AGENTS.md
 
 Operational contract for AI coding agents working in `bloodyfast`.
-`bloodyfast` is a lightweight FastAPI-like layer on top of Blood's official `pkg/http`.
+`bloodyfast` uses **original FastAPI as a behavioral specification**, implemented idiomatically on Blood over `pkg/http`, `std.Json`, `std.JsonSchema`, `where` refinement types, and `needs`/`provide` — without porting Python runtime scaffolding.
 
-## Target Version & Single Source of Truth
+## Target Version & Single Sources of Truth
 
 - **Target Blood compiler:** `v0.0.25` (installed in `~/.blood/bin/blood`).
-- **DO NOT duplicate Blood syntax rules here.** The single sources of truth are:
+- **Blood SSOT (do NOT duplicate Blood syntax here):**
   1. `.agents/skills/blood/SKILL.md` (plus `.agents/skills/blood/references/` and `examples/`)
   2. `blood guide [topic]` (`blood guide list` for all topics)
-  3. `.reference/blood/` — local shallow clone of `anomalyco/blood` at tag `v0.0.25` (gitignored; sync via `scripts/sync-blood.sh`). Check `.reference/blood/pkg/http/`, `.reference/blood/std/json/`, and `.reference/blood/std/meta/`.
+  3. `.reference/blood/` — local shallow clone of `anomalyco/blood` at tag `v0.0.25` (gitignored; sync via `./scripts/sync-blood.sh`). Check `.reference/blood/pkg/http/`, `.reference/blood/std/json/`, and `.reference/blood/std/meta/`.
+- **FastAPI behavioral spec SSOT:**
+  - `.reference/fastapi/` — local shallow clone of `fastapi/fastapi` (`--depth 1`, gitignored). Port public UX, OpenAPI 3.1 contracts, validation/error semantics, and test cases from `.reference/fastapi/tests/` — **not** Python internals line-by-line.
+- **Parity matrix:** `docs/fastapi-parity.md` tracks feature scope, FastAPI reference tests, Blood implementation strategy, and current status.
 
 ## Default Blood Skill & Reference Routing
 
-Use these sources **by default** — load only what matches the current task, never guess syntax or APIs from Rust/Zig/Swift/Go:
+Load only what matches the current task — never guess Blood syntax or APIs by analogy with Rust, Zig, Swift, Go, or Python:
 
 | Situation / Task | Read or Run First |
 | --- | --- |
 | Before writing or editing any `.blood` file | `.agents/skills/blood/SKILL.md` |
 | Syntax, visibility, ownership, types, control flow, `needs`/`fails`/`provide`, services/layers, closures, derives, traits, patterns, text/bytes, numbers, tests | `.agents/skills/blood/references/language.md` |
-| Any compiler, loader, or `--json` diagnostic code (`convention_mismatch`, `type_mismatch`, `unbound_name`, `callee_facts`, `no_project`, `workspace_refused`, etc.) | `.agents/skills/blood/references/errors.md` |
-| Unexpected runtime trap, silent clone, ownership/visibility surprise, scanner quirk, CLI refusal, or missing feature | `.agents/skills/blood/references/traps.md` |
-| Working idiomatic Blood examples (`idioms`, `bytes`, `byte_keys`, `defer`, `concurrency`, `memfs`, `ints`, `io`, `filter`, `tour`, `top3`, `par_bytes_tests`, `cli/main`, `kqueue_server`, `smoke`) | `.agents/skills/blood/examples/` |
+| Compiler, loader, or `--json` diagnostic code | `.agents/skills/blood/references/errors.md` |
+| Unexpected runtime trap, silent clone, ownership/visibility surprise, CLI refusal, or missing feature | `.agents/skills/blood/references/traps.md` |
+| Working idiomatic Blood examples | `.agents/skills/blood/examples/` |
 | `package.blood`, deps, `caps`, `grants`, workspaces | `blood guide packages` |
 | `needs` / `fails` / `provide`, `try`/`catch`, `?`/`??`, `defer`/`errdefer` | `blood guide effects` |
-| Borrows, `mut`/`move`, linear types, 24B buffers, views, clone ladder | `blood guide ownership` |
+| Borrows, `mut`/`move`, linear types, views, clone ladder | `blood guide ownership` |
 | `Bytes`, `[u8]`, `str` vs `Vec<u8>`, UTF-8 | `blood guide bytes` |
 | `test` blocks, `assert`, `MemFs`, `TempDir`, seeds, fuzzing | `blood guide testing` |
-| Idioms, layout, naming, perf, concurrency, FFI, compiler upgrades | `blood guide style` / `naming` / `perf` / `concurrency` / `ffi` / `upgrading` |
+| Idioms, layout, naming, perf, concurrency, FFI, upgrades | `blood guide style` / `naming` / `perf` / `concurrency` / `ffi` / `upgrading` |
 | Exact `std` / `pkg/http` signatures & behavior | `blood show --sig <sym>`, `blood show --docs <sym>`, `blood map --sig <path>` |
 | Real `@derive(http.Api)`, `ApiContract`, `ApiTable`, `App`, `CorsConfig`, `ProblemDetails`, `std.JsonSchema` internals | `.reference/blood/pkg/http/app/`, `.reference/blood/pkg/http/internal/api.blood`, `.reference/blood/std/json/`, `.reference/blood/std/meta/` |
 
 ## Critical Blood Rules
 
-1. **NEVER guess Blood syntax or stdlib APIs** by analogy with Rust, Zig, Swift, or Go.
-2. **Before writing or editing any `.blood` code:**
-   - Follow the routing table above (always start from `.agents/skills/blood/SKILL.md` if not yet loaded in context).
-   - Verify exact APIs in `.reference/blood/pkg/http/` and `.reference/blood/std/json/` or via `blood show --sig`.
-   - Verify compiler version with `blood --version` if toolchain behavior looks surprising.
-3. **Write idiomatic Blood:** explicit `needs { ... }` / `fails { ... }`, `provide` for dependency injection in tests, refinement types (`where`) where validation fits, `@derive(Copy)` where flagged by `blood lint`.
-4. **No symlinks in package root:** `blood check` rejects symlinks (keep `CLAUDE.md` as a regular file importing `@AGENTS.md`).
+1. **NEVER guess Blood syntax or stdlib APIs** by analogy with Rust, Zig, Swift, Go, or Python.
+2. **Before writing or editing any `.blood` code:** load `.agents/skills/blood/SKILL.md` if not yet in context and verify exact APIs in `.reference/blood/` or via `blood show --sig`.
+3. **Write idiomatic Blood:** explicit `needs { ... }` / `fails { ... }`, `provide` for dependency injection, refinement types (`where`) where validation fits, `@derive(Copy)` where flagged by `blood lint`.
+4. **Keep `CLAUDE.md` as a regular file importing `@AGENTS.md`** (avoid package-root symlinks for loader/tool safety).
 
 ## Project Layout & Commands
 
 - **Manifest:** `package.blood` (locked in `package.lock`; update deps via `blood pkg add/remove/lock`).
 - **Sources:** `src/` (`namespace bloodyfast`).
 - **Tests:** sibling `*_tests.blood` files under `src/`.
+- **Docs:** `docs/fastapi-parity.md`.
 - **Scripts:**
   - `./scripts/check.sh` — runs `blood --version`, `blood check`, `blood lint`, and `blood test`.
   - `./scripts/sync-blood.sh [vX.Y.Z]` — updates `.reference/blood` and re-vendors `.agents/skills/blood/`.
-- **Direct CLI commands:**
-  - Check: `blood check`
-  - Lint: `blood lint`
-  - Test: `blood test` (inner loop: `blood test -k <name>`)
-  - Guide: `blood guide [topic]`
-  - Inspect: `blood map --sig <path>` / `blood show --docs <sym>`
+- **Direct CLI commands:** `blood check`, `blood lint`, `blood test` (inner loop: `blood test -k <name>`), `blood guide [topic]`, `blood map --sig <path>`, `blood show --docs <sym>`.
 
 ## Architectural Invariants
 
-- **Thin layer over `pkg/http`:** Do not rewrite the HTTP server, router, CORS evaluation, or JSON codec. Reuse `http.App`, `http.ApiTable`, `http.ApiContract`, `http.CorsConfig`, `http.ProblemDetails`, `http.ProblemPolicy`, `http.Response.html`, `std.Json`, and `std.JsonSchema`.
-- **Default error format:** RFC 9457 (`application/problem+json`) matching `@derive(http.Api)`. Use `http.ProblemPolicy.Redact` as the fail-closed default for `5xx`.
-- **Default docs UI:** **Scalar** (OpenAPI 3.1). Keep config extensible for Swagger UI later without adding dead code now.
-- **In-memory HTTP tests only:** Test all endpoints and middleware via `provide { ..., http.Call.Loopback }` or `http.call` / `http.TestReq` with zero real sockets.
-- **No stubs or speculative code:** Every feature must compile cleanly and pass `blood check`, `blood lint`, and `blood test`. No fake tests, no skipped assertions, no unused "future-proof" scaffolding.
+- **Thin layer over `pkg/http`:** Do not rewrite the HTTP server, router, CORS evaluation, or JSON codec. Reuse `@derive(http.Api)`, `http.ApiContract`, `http.ApiTable`, `http.App` layers, `http.CorsConfig`, `http.ProblemDetails`, `http.ProblemPolicy`, `http.Response.html`, `std.Json`, `std.JsonSchema`, and `where` refinement types.
+- **Docs out of the box:**
+  - `GET /openapi.json` — OpenAPI `3.1.0` document with `components.schemas` and `$ref`.
+  - `GET /docs` — **Swagger UI** by default, plus configurable **Scalar** option.
+  - `GET /redoc` — **ReDoc**.
+- **Error format:** RFC 9457 (`application/problem+json`) compatible with `@derive(http.Api)`, extended with a structured per-field validation error array (FastAPI `422` semantics). Use `http.ProblemPolicy.Redact` as the fail-closed default for `5xx`.
+- **In-memory HTTP tests only:** Test all endpoints and middleware via `provide { ..., http.Call.Loopback }` or `http.call` / `http.call_req` + `http.TestReq` with zero real sockets.
+- **No stubs or speculative code:** Every step must compile cleanly and pass `blood check`, `blood lint`, and `blood test`.
 
 ## Workflow & Safety
 
 - Check `git status` before editing; preserve unrelated user changes.
-- Fix root causes, keep diffs minimal, update all affected callers and tests.
+- Verify every change with `./scripts/check.sh` (or `blood check` + `blood test` at minimum) on Blood `v0.0.25`.
 - Never run `git push`, `git reset --hard`, destructive `git clean`, or history rewrites without explicit user approval.
 - Never hardcode, print, or log secrets/keys/tokens/PII.
 - Never claim checks passed without executing them and inspecting exit codes/output.
