@@ -89,6 +89,14 @@ Follow **flat `namespace bloodyfast` + vertical feature modules + unidirectional
 2. **Every new or changed feature must update test tasks:** Add or update executable acceptance assertions in `benchmarks/tasks_tests.blood` and keep `benchmarks/TASKS.md` aligned with `docs/fastapi-parity.md`.
 3. **Golden checksums are explicit:** Update `benchmarks/sums.tsv` only when changing behavior/output intentionally; never edit it to silence an unexpected regression.
 4. **CI enforcement:** Both `./scripts/check.sh` and `./scripts/bench.sh` run on every push and pull request; failures block merging/CI green status.
+## Workflow Pace, Branches & Commits
+
+These rules apply to every task going forward:
+
+- **New branch per task:** Before starting work on a new task, automatically create a separate branch from the up-to-date base branch using a conventional prefix: `feat/<short-slug>`, `fix/<short-slug>`, `docs/<short-slug>`, `refactor/<short-slug>`, or `chore/<short-slug>` (e.g., `feat/cors-middleware`, `docs/agents-and-readme`).
+- **Autonomous atomic commits:** Commit independently as logical units of work finish, grouping changes by topic and kind (separate feature code from tests or docs whenever combining them would exceed the limit). Write commit messages in Conventional Commits format (`feat(scope): ...`, `fix(scope): ...`, `docs: ...`, `chore: ...`).
+- **Hard 300-LOC commit limit:** Run `git diff --cached --stat` before every commit. If the staged diff exceeds ~300 lines of code, split it into multiple meaningful, compiling commits.
+- **Pre-commit verification:** Every commit touching Blood code must pass `blood check` and `blood test` without errors.
 
 ## Workflow & Safety
 
