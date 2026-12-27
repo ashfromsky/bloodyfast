@@ -1,0 +1,298 @@
+/// FastAPI-style structured `422` validation errors and multi-field [[Validator]].
+namespace bloodyfast
+
+/// HTTP status code emitted for request validation failures.
+pub const VALIDATION_STATUS: u16 = 422u16
+
+/// Default RFC 9457 `title` for [[ValidationProblem]] responses.
+pub const VALIDATION_TITLE: str = "Unprocessable Entity"
+
+/// One field-level validation error entry compatible with FastAPI's `loc` / `msg` / `type` shape.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct ValidationError {
+    pub loc: Vec<str>,
+    pub msg: str,
+    @std.Json(rename: "type") pub err_type: str,
+}
+
+/// Builds a [[ValidationError]] from location segments, message, and machine-readable `type`.
+pub fn ValidationError.new(move loc: Vec<str>, move msg: str, move err_type: str) -> ValidationError {
+    ValidationError { loc, msg, err_type }
+}
+
+/// RFC 9457 `422 Unprocessable Entity` payload extended with structured field-level `errors`.
+@derive(Eq, Show, std.Json)
+pub struct ValidationProblem {
+    @std.Json(flatten: true) pub problem: http.ProblemDetails,
+    pub errors: Vec<ValidationError>,
+}
+
+/// Builds a `422` [[ValidationProblem]] wrapping `errors` with a summary `detail`.
+pub fn ValidationProblem.new(move errors: Vec<ValidationError>) -> ValidationProblem {
+    let n: u64 = errors.len()
+    let detail: str = if n == 0u64 {
+        "validation failed"
+    } else if n == 1u64 {
+        "1 validation error"
+    } else {
+        "${n} validation errors"
+    }
+    ValidationProblem {
+        problem: http.ProblemDetails {
+            title: VALIDATION_TITLE,
+            status: .Some(VALIDATION_STATUS),
+            detail,
+        },
+        errors,
+    }
+}
+
+/// Replaces `p.problem.detail` while preserving status, title, and `errors`.
+pub fn ValidationProblem.with_detail(move p: ValidationProblem, move detail: str) -> ValidationProblem {
+    p.problem.detail = detail
+    p
+}
+
+/// Converts `p` into a `422` `application/problem+json` [[http.Response]].
+pub fn ValidationProblem.into_response(move p: ValidationProblem) -> http.Response {
+    http.Response.problem_json(VALIDATION_STATUS, p)
+}
+
+impl http.IntoResponse for ValidationProblem {
+    fn into_response(move value: Self) -> http.Response {
+        ValidationProblem.into_response(move value)
+    }
+}
+
+impl std.JsonSchema for ValidationProblem {
+    fn json_schema() -> std.json.Value {
+        validation_problem_schema_with(ValidationError.json_schema())
+    }
+}
+
+priv fn validation_problem_schema_with(move error_schema: std.json.Value) -> std.json.Value {
+    let err_array = std.json.object()
+    err_array.push("type", json_str("array"))
+    err_array.push("items", error_schema)
+
+    let props = std.json.object()
+    props.push("type", json_typed("string"))
+    props.push("title", json_typed("string"))
+    props.push("status", json_int_range(100, 599))
+    props.push("detail", json_typed("string"))
+    props.push("instance", json_typed("string"))
+    props.push("errors", std.json.ObjectBuilder.finish(move err_array))
+
+    let req = std.buf.new<std.json.Value>()
+    req.push(json_str("errors"))
+
+    let ob = std.json.object()
+    ob.push("type", json_str("object"))
+    ob.push("description", json_str("RFC 9457 Problem Details with structured validation errors"))
+    ob.push("properties", std.json.ObjectBuilder.finish(move props))
+    ob.push("required", .List { items: req })
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+/// Accumulating validator that records every failing check instead of stopping at the first error.
+pub struct Validator {
+    priv errors: Vec<ValidationError> = [],
+}
+
+/// Creates an empty [[Validator]].
+pub fn Validator.new() -> Validator {
+    Validator {}
+}
+
+/// Appends a pre-built [[ValidationError]].
+pub fn Validator.push(mut v: Validator, move err: ValidationError) {
+    v.errors.push(move err)
+}
+
+/// Records an error when `cond` is `false`.
+pub fn Validator.check(mut v: Validator, loc: Vec<str>, cond: bool, msg: str, err_type: str) {
+    if !cond {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: msg.clone(),
+            err_type: err_type.clone(),
+        })
+    }
+}
+
+/// Fails if `value` is empty (`""`).
+pub fn Validator.non_empty(mut v: Validator, loc: Vec<str>, value: str) {
+    if value.is_empty() {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "value must not be empty",
+            err_type: "value_error.any_str.min_length",
+        })
+    }
+}
+
+/// Fails if `value` contains fewer than `min` Unicode scalar values.
+pub fn Validator.min_len(mut v: Validator, loc: Vec<str>, value: str, min: u64) {
+    if char_count(value) < min {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value has at least ${min} characters",
+            err_type: "value_error.any_str.min_length",
+        })
+    }
+}
+
+/// Fails if `value` contains more than `max` Unicode scalar values.
+pub fn Validator.max_len(mut v: Validator, loc: Vec<str>, value: str, max: u64) {
+    if char_count(value) > max {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value has at most ${max} characters",
+            err_type: "value_error.any_str.max_length",
+        })
+    }
+}
+
+/// Fails if `value` is not strictly greater than `bound`.
+pub fn Validator.gt<T: std.Ord + std.Show>(mut v: Validator, loc: Vec<str>, value: T, bound: T) {
+    let ok: bool = !std.Ord.unordered<T>(value)
+        && !std.Ord.unordered<T>(bound)
+        && std.Ord.cmp<T>(value, bound) is .Greater
+    if !ok {
+        let b_str: str = show_value<T>(bound)
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value is greater than ${b_str}",
+            err_type: "value_error.number.not_gt",
+        })
+    }
+}
+
+/// Fails if `value` is not greater than or equal to `bound`.
+pub fn Validator.ge<T: std.Ord + std.Show>(mut v: Validator, loc: Vec<str>, value: T, bound: T) {
+    let ok: bool = !std.Ord.unordered<T>(value)
+        && !std.Ord.unordered<T>(bound)
+        && !(std.Ord.cmp<T>(value, bound) is .Less)
+    if !ok {
+        let b_str: str = show_value<T>(bound)
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value is greater than or equal to ${b_str}",
+            err_type: "value_error.number.not_ge",
+        })
+    }
+}
+
+/// Fails if `value` is not strictly less than `bound`.
+pub fn Validator.lt<T: std.Ord + std.Show>(mut v: Validator, loc: Vec<str>, value: T, bound: T) {
+    let ok: bool = !std.Ord.unordered<T>(value)
+        && !std.Ord.unordered<T>(bound)
+        && std.Ord.cmp<T>(value, bound) is .Less
+    if !ok {
+        let b_str: str = show_value<T>(bound)
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value is less than ${b_str}",
+            err_type: "value_error.number.not_lt",
+        })
+    }
+}
+
+/// Fails if `value` is not less than or equal to `bound`.
+pub fn Validator.le<T: std.Ord + std.Show>(mut v: Validator, loc: Vec<str>, value: T, bound: T) {
+    let ok: bool = !std.Ord.unordered<T>(value)
+        && !std.Ord.unordered<T>(bound)
+        && !(std.Ord.cmp<T>(value, bound) is .Greater)
+    if !ok {
+        let b_str: str = show_value<T>(bound)
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value is less than or equal to ${b_str}",
+            err_type: "value_error.number.not_le",
+        })
+    }
+}
+
+/// Fails if `value` is outside the inclusive interval `[min, max]`.
+pub fn Validator.in_range<T: std.Ord + std.Show>(mut v: Validator, loc: Vec<str>, value: T, min: T, max: T) {
+    if std.Ord.unordered<T>(value) || std.Ord.unordered<T>(min) || std.Ord.unordered<T>(max) {
+        let min_str: str = show_value<T>(min)
+        let max_str: str = show_value<T>(max)
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value is between ${min_str} and ${max_str}",
+            err_type: "value_error.number.not_ge",
+        })
+        return
+    }
+    v.ge<T>(loc, value, min)
+    v.le<T>(loc, value, max)
+}
+
+/// Fails if `items` has fewer than `min` elements.
+pub fn Validator.min_items<T>(mut v: Validator, loc: Vec<str>, items: [T], min: u64) {
+    if items.len() < min {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value has at least ${min} items",
+            err_type: "value_error.list.min_items",
+        })
+    }
+}
+
+/// Fails if `items` has more than `max` elements.
+pub fn Validator.max_items<T>(mut v: Validator, loc: Vec<str>, items: [T], max: u64) {
+    if items.len() > max {
+        v.errors.push(ValidationError {
+            loc: clone_loc(loc),
+            msg: "ensure this value has at most ${max} items",
+            err_type: "value_error.list.max_items",
+        })
+    }
+}
+
+/// Whether zero validation errors have been recorded.
+pub fn Validator.is_ok(v: Validator) -> bool {
+    v.errors.len() == 0u64
+}
+
+/// Number of validation errors recorded so far.
+pub fn Validator.len(v: Validator) -> u64 {
+    v.errors.len()
+}
+
+/// Returns `.Ok(())` when no errors occurred, or `.Err(ValidationProblem)` with all errors.
+pub fn Validator.finish(move v: Validator) -> Result<(), ValidationProblem> {
+    if v.errors.len() == 0u64 {
+        .Ok(())
+    } else {
+        .Err(ValidationProblem.new(move v.errors))
+    }
+}
+
+/// Encodes all collected errors as a `422` `application/problem+json` [[http.Response]].
+pub fn Validator.into_response(move v: Validator) -> http.Response {
+    ValidationProblem.new(move v.errors).into_response()
+}
+
+priv fn clone_loc(loc: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(loc.len())
+    for seg in loc {
+        out.push(seg.clone())
+    }
+    out
+}
+
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _ in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+priv fn show_value<T: std.Show>(val: T) -> str {
+    let out: str = ""
+    std.Show.show<T>(val, mut out)
+    out
+}
