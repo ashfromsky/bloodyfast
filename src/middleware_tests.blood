@@ -1,0 +1,207 @@
+namespace bloodyfast
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+priv struct StackItem {
+    name: str,
+}
+
+@derive(http.Api)
+priv service StackApi {
+    /// Return a stack item by name.
+    @http.get(path: "/items/{name}", public: true)
+    fn get_item(name: str) -> StackItem
+}
+
+priv layer StackApiLive: StackApi {
+    fn get_item(name: str) -> StackItem {
+        StackItem { name: name.clone() }
+    }
+}
+
+@derive(Eq, Show)
+priv struct StackLog {
+    level: std.log.Level,
+    method: str,
+    path: str,
+    status: u64,
+    duration_ns: u64,
+}
+
+priv struct StackLogStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<Vec<StackLog>>>,
+}
+
+priv fn StackLogStore.new() -> StackLogStore {
+    StackLogStore { inner: std.sync.Shared.new_mutex<Vec<StackLog>>([]) }
+}
+
+priv fn StackLogStore.snapshot(store: StackLogStore) -> Vec<StackLog> {
+    std.sync.Shared.with_mutex<Vec<StackLog>, Vec<StackLog>>(
+        store.inner,
+        |mut entries: Vec<StackLog>| -> Vec<StackLog> {
+            let out: Vec<StackLog> = Vec.with_capacity(entries.len())
+            for e in entries {
+                out.push(e.clone())
+            }
+            out
+        },
+    )
+}
+
+priv fn StackLogStore.close(move store: StackLogStore) {
+    let StackLogStore { inner } = move store
+    std.sync.Shared.release_mutex<Vec<StackLog>>(move inner)
+}
+
+priv layer StackCaptureLog(store: StackLogStore): std.Log {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+
+    fn emit(
+        level: std.log.Level,
+        _target: str,
+        _ctx: Option<std.log.SpanContext>,
+        _msg: str,
+        fields: [std.log.Field],
+    ) {
+        let method: str = ""
+        let path: str = ""
+        let status: u64 = 0u64
+        let duration_ns: u64 = 0u64
+        for f in fields {
+            match f {
+                .Str(k, v) if k == "method" => { method = v.to_owned() },
+                .Str(k, v) if k == "path" => { path = v.to_owned() },
+                .Uint(k, v) if k == "status" => { status = v },
+                .Uint(k, v) if k == "duration_ns" => { duration_ns = v },
+                _ => {},
+            }
+        }
+        let rec = StackLog { level, method, path, status, duration_ns }
+        std.sync.Shared.with_mutex<Vec<StackLog>, ()>(
+            store.inner,
+            |mut entries: Vec<StackLog>| -> () {
+                entries.push(move rec)
+            },
+        )
+    }
+
+    fn begin_span(
+        _level: std.log.Level,
+        _target: str,
+        _parent: Option<std.log.SpanContext>,
+        _name: str,
+        _fields: [std.log.Field],
+    ) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+test "middleware: full stack ErrorFormat -> Cors -> RequestLog -> App -> Service.Http.App" {
+    let docs = FastApi {
+        openapi: OpenApiConfig {
+            title: "Stack API",
+            version: "1.0.0",
+        },
+    }
+        .include_router(StackApi.Http.contract())
+        .with_schema<StackItem>("StackItem")
+        .build()
+
+    let cors_cfg = http.CorsConfig {
+        allow_origins: ["https://app.example.com"],
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Authorization, Content-Type",
+        allow_credentials: true,
+    }
+
+    let store = StackLogStore.new()
+    defer store.close()
+
+    provide {
+        std.sys.Clock.Test,
+        StackCaptureLog(store),
+        StackApiLive,
+        StackApi.Http.App,
+        App(move docs),
+        RequestLog,
+        Cors(cors_cfg),
+        ErrorFormat(.Redact),
+    } {
+        std.sys.Clock.Test.set_step(std.time.Duration { ns: 10_000_000 })
+
+        let api_res = http.call_req(
+            http.TestReq.get("/items/widget").header("Origin", "https://app.example.com"),
+        )
+        assert api_res.status == 200u16
+        assert api_res.json<StackItem>()? == StackItem { name: "widget" }
+        assert api_res.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert api_res.header("vary") == .Some("Origin")
+
+        let spec_res = http.call_req(
+            http.TestReq.get("/openapi.json").header("Origin", "https://app.example.com"),
+        )
+        assert spec_res.status == 200u16
+        assert spec_res.content_type() == .Some("application/json")
+        assert spec_res.body_text()?.contains("\"openapi\":\"3.1.0\"")
+        assert spec_res.header("access-control-allow-origin") == .Some("https://app.example.com")
+
+        let docs_res = http.call_req(
+            http.TestReq.get("/docs").header("Origin", "https://app.example.com"),
+        )
+        assert docs_res.status == 200u16
+        assert docs_res.content_type() == .Some("text/html; charset=utf-8")
+        assert docs_res.body_text()?.contains("SwaggerUIBundle")
+        assert docs_res.header("access-control-allow-origin") == .Some("https://app.example.com")
+
+        let redoc_res = http.call_req(
+            http.TestReq.get("/redoc").header("Origin", "https://app.example.com"),
+        )
+        assert redoc_res.status == 200u16
+        assert redoc_res.content_type() == .Some("text/html; charset=utf-8")
+        assert redoc_res.body_text()?.contains("<redoc spec-url=\"/openapi.json\"></redoc>")
+        assert redoc_res.header("access-control-allow-origin") == .Some("https://app.example.com")
+
+        let preflight = http.call_req(
+            http.TestReq.options("/items/widget")
+                .header("Origin", "https://app.example.com")
+                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Headers", "Authorization"),
+        )
+        assert preflight.status == 204u16
+        assert preflight.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert preflight.header("access-control-allow-methods") == .Some("GET, POST, OPTIONS")
+        assert preflight.header("access-control-allow-headers") == .Some("Authorization, Content-Type")
+        assert preflight.header("vary") == .Some("Origin")
+
+        let missing = http.call_req(
+            http.TestReq.get("/missing").header("Origin", "https://app.example.com"),
+        )
+        assert missing.status == 404u16
+        assert missing.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        assert missing.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert missing.header("vary") == .Some("Origin")
+        let missing_p: http.ProblemDetails = missing.json<http.ProblemDetails>()?
+        assert missing_p.status == .Some(404u16)
+        assert missing_p.title == "Not Found"
+
+        let wrong_method = http.call_req(
+            http.TestReq.post("/docs").header("Origin", "https://app.example.com"),
+        )
+        assert wrong_method.status == 405u16
+        assert wrong_method.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        assert wrong_method.header("allow") is .Some(allow) && allow.contains("GET")
+        assert wrong_method.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert wrong_method.header("vary") == .Some("Origin")
+    }
+
+    let logs = store.snapshot()
+    assert logs.len() == 6u64
+    assert logs[0].path == "/items/widget" && logs[0].status == 200u64 && logs[0].duration_ns == 10_000_000u64
+    assert logs[1].path == "/openapi.json" && logs[1].status == 200u64
+    assert logs[2].path == "/docs" && logs[2].status == 200u64
+    assert logs[3].path == "/redoc" && logs[3].status == 200u64
+    assert logs[4].path == "/missing" && logs[4].status == 404u64 && logs[4].level == .Warn
+    assert logs[5].path == "/docs" && logs[5].method == "POST" && logs[5].status == 405u64 && logs[5].level == .Warn
+}
