@@ -21,10 +21,12 @@ A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSche
 
 - **Native `pkg/http` foundation** — routing, path/query/header/cookie/body/form parsing, typed `@derive(http.Api)` contracts, `needs`/`provide` dependency injection, and zero-socket `http.Call.Loopback` tests.
 - **OpenAPI `3.1.0` generator** (`src/openapi/`) — `ApiDoc`, `OpenApiConfig`, and `SchemaRegistry` emitting `info`, `servers`, `tags`, `paths`, `parameters` (including query-struct expansion), `requestBody`, and `components.schemas` with `$ref`.
-- **Interactive docs out of the box** (`src/docs.blood`, `src/app.blood`):
+- **Interactive docs out of the box** (`src/docs.blood`, `src/swagger_theme.blood`, `src/app.blood`):
   - `GET /openapi.json` — pre-rendered OpenAPI `3.1.0` JSON
-  - `GET /docs` — **Swagger UI** (default) or **Scalar** (`docs_ui: .Scalar`)
+  - `GET /docs` — **Swagger UI** with the animated BloodyFast dark-crimson theme (default; opt out with `swagger_theme: .Default`), or **Scalar** (`docs_ui: .Scalar`)
   - `GET /redoc` — **ReDoc**
+
+<img src="docs/assets/swagger-ui.png" alt="BloodyFast Swagger UI — /docs dark crimson theme" width="100%">
 - **Safe HTML escaping** — embedded JSON/script values escaped through `html.escape_*`.
 
 See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (auth extractors, CORS/logging middleware).
@@ -142,6 +144,7 @@ Once running, open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/redoc`, 
 ## Brand assets
 
 - `docs/assets/banner.png` — README hero banner (`1280×480`)
+- `docs/assets/swagger-ui.png` — BloodyFast Swagger UI `/docs` design (`1440×1280`)
 - `docs/assets/code-hello-api.png` — Hello API showcase (`1280×560`)
 - `docs/assets/code-contracts.png` — Typed contracts showcase (`1280×560`)
 - `docs/assets/code-validation.png` — Validation 422 dual showcase (`1280×560`)

@@ -233,3 +233,36 @@ test "docs: escapes HTML/script characters in init_oauth, parameters, title, and
     assert body.contains("\"clientId\":\"my-client\"")
     assert body.contains("url: \"/openapi.json?a=1'\\u0026b=2\"")
 }
+
+test "docs: renders BloodyFast Swagger theme by default and supports opting out" {
+    let themed = swagger_ui_html(SwaggerUiConfig {
+        title: "Themed <b>API</b>",
+        openapi_url: "/openapi.json?a=1&b=2",
+    }).into_str()
+    assert themed.contains("bf-topbar")
+    assert themed.contains("bf-load-line")
+    assert themed.contains("bf-blood-layer")
+    assert themed.contains("bf-drips")
+    assert themed.contains(".swagger-ui .info .title small{display:none!important}")
+    assert themed.contains("@keyframes bfDripFall")
+    assert themed.contains("@keyframes bfDripSwell")
+    assert themed.contains("@keyframes bfSweep")
+    assert themed.contains("prefers-reduced-motion")
+    assert themed.contains("href=\"/openapi.json?a=1&amp;b=2\"")
+    assert !themed.contains("Themed <b>API</b>")
+    assert themed.contains("Themed &lt;b&gt;API&lt;/b&gt;")
+
+    let offline = swagger_ui_html(SwaggerUiConfig {
+        title: "Offline UI",
+        with_google_fonts: false,
+    }).into_str()
+    assert offline.contains("bf-topbar")
+    assert !offline.contains("fonts.googleapis.com")
+
+    let plain = swagger_ui_html(SwaggerUiConfig {
+        title: "Plain UI",
+        theme: .Default,
+    }).into_str()
+    assert !plain.contains("bf-topbar")
+    assert !plain.contains("bf-load-line")
+}
