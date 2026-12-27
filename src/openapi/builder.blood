@@ -1,0 +1,211 @@
+/// OpenAPI 3.1 section, parameter, operation, request-body, and response builders.
+namespace bloodyfast
+
+priv fn build_info(cfg: OpenApiConfig) -> std.json.Value {
+    let info = std.json.object()
+    info.push("title", json_str(cfg.title))
+    info.push("version", json_str(cfg.version))
+    if cfg.description.len() > 0 {
+        info.push("description", json_str(cfg.description))
+    }
+    std.json.ObjectBuilder.finish(move info)
+}
+
+priv fn build_tags(cfg: OpenApiConfig, contracts: Vec<http.ApiContract>) -> Option<std.json.Value> {
+    let names: Vec<str> = []
+    let items = std.buf.new<std.json.Value>()
+
+    for t in cfg.tags {
+        names.push(t.name.clone())
+        let to = std.json.object()
+        to.push("name", json_str(t.name))
+        if t.description.len() > 0 {
+            to.push("description", json_str(t.description))
+        }
+        items.push(std.json.ObjectBuilder.finish(move to))
+    }
+
+    for c in contracts {
+        if c.name.len() > 0 && !names.contains(c.name) {
+            names.push(c.name.clone())
+            let to = std.json.object()
+            to.push("name", json_str(c.name))
+            if c.summary.len() > 0 {
+                to.push("description", json_str(c.summary))
+            }
+            items.push(std.json.ObjectBuilder.finish(move to))
+        }
+    }
+
+    if items.len() == 0 {
+        .None
+    } else {
+        .Some(.List { items })
+    }
+}
+
+priv fn param_location_name(loc: http.ParamIn) -> str {
+    match loc {
+        .Path => "path",
+        .Query => "query",
+        .Header => "header",
+        .Cookie => "cookie",
+        .Body | .Form | .RawBody => "",
+    }
+}
+
+priv fn push_param_obj(
+    mut out: buf<std.json.Value>,
+    name: str,
+    location: str,
+    required: bool,
+    move schema: std.json.Value,
+) {
+    let po = std.json.object()
+    po.push("name", json_str(name))
+    po.push("in", json_str(location))
+    po.push("required", .Bool { value: required })
+    po.push("schema", schema)
+    out.push(std.json.ObjectBuilder.finish(move po))
+}
+
+priv fn build_operation(
+    svc_name: str,
+    ep: http.EndpointContract,
+    registry: SchemaRegistry,
+    include_problem: bool,
+    mut used_problem: bool,
+) -> std.json.Value {
+    let op = std.json.object()
+    if ep.operation.len() > 0 {
+        op.push("operationId", json_str(ep.operation))
+    }
+    if ep.summary.len() > 0 {
+        op.push("summary", json_str(ep.summary))
+    }
+    if svc_name.len() > 0 {
+        let tags = std.buf.new<std.json.Value>()
+        tags.push(json_str(svc_name))
+        op.push("tags", .List { items: tags })
+    }
+
+    let params_out = std.buf.new<std.json.Value>()
+    let body_kind: Option<(str, str, bool)> = .None
+    let raw_body_fallback: Option<bool> = .None
+    let has_inputs: bool = false
+
+    for p in ep.params {
+        has_inputs = true
+        match p.location {
+            .Path | .Query | .Header | .Cookie => {
+                let loc_name: str = param_location_name(p.location)
+                let req: bool = if p.location is .Path { true } else { p.required }
+                if p.location is .Query && !p.required && try_expand_query_struct(mut params_out, p.type_name, registry) {
+                    ()
+                } else {
+                    let effective_ty: str = if !req {
+                        unwrap_generic(p.type_name, "Option<") ?? p.type_name
+                    } else {
+                        p.type_name
+                    }
+                    push_param_obj(
+                        mut params_out,
+                        p.wire_name,
+                        loc_name,
+                        req,
+                        resolve_type_schema(effective_ty, registry, 0),
+                    )
+                }
+            },
+            .Body => {
+                body_kind = .Some(("application/json", p.type_name.clone(), p.required))
+            },
+            .Form => {
+                body_kind = .Some(("application/x-www-form-urlencoded", p.type_name.clone(), p.required))
+            },
+            .RawBody => {
+                raw_body_fallback = .Some(p.required)
+            },
+        }
+    }
+
+    if params_out.len() > 0 {
+        op.push("parameters", .List { items: params_out })
+    }
+
+    match body_kind {
+        .Some((media_type, ty_name, required)) => {
+            op.push("requestBody", build_request_body(media_type, required, resolve_type_schema(ty_name, registry, 0)))
+        },
+        .None => match raw_body_fallback {
+            .Some(required) => {
+                op.push("requestBody", build_request_body("application/octet-stream", required, json_binary()))
+            },
+            .None => (),
+        },
+    }
+
+    let responses = std.json.object()
+    let status_key: str = ""
+    status_key.push_u64(ep.status.to_u64())
+    responses.push(status_key, build_success_response(ep.status, ep.response_type, registry))
+
+    if include_problem && has_inputs {
+        used_problem = true
+        responses.push("422", build_problem_response("Validation Error"))
+    }
+    if include_problem && ep.errors.len() > 0 {
+        used_problem = true
+        responses.push("default", build_problem_response("Error Response"))
+    }
+
+    op.push("responses", std.json.ObjectBuilder.finish(move responses))
+    std.json.ObjectBuilder.finish(move op)
+}
+
+priv fn build_request_body(media_type: str, required: bool, move schema: std.json.Value) -> std.json.Value {
+    let mt_obj = std.json.object()
+    mt_obj.push("schema", schema)
+    let content = std.json.object()
+    content.push(media_type, std.json.ObjectBuilder.finish(move mt_obj))
+    let rb = std.json.object()
+    rb.push("required", .Bool { value: required })
+    rb.push("content", std.json.ObjectBuilder.finish(move content))
+    std.json.ObjectBuilder.finish(move rb)
+}
+
+priv fn build_success_response(status: u16, resp_type: str, registry: SchemaRegistry) -> std.json.Value {
+    let phrase: str = http.reason(status)
+    let desc: str = if phrase.len() > 0 { phrase } else { "HTTP Response" }
+    let ro = std.json.object()
+    ro.push("description", json_str(desc))
+
+    let inner_ty: str = unwrap_generic(resp_type, "With<") ?? resp_type.trim()
+    if inner_ty.len() > 0 && inner_ty != "()" && inner_ty != "Response" {
+        let (media_type, schema) = if inner_ty == "str" {
+            ("text/plain; charset=utf-8", json_typed("string"))
+        } else if inner_ty == "Vec<u8>" || inner_ty == "[u8]" {
+            ("application/octet-stream", json_binary())
+        } else {
+            ("application/json", resolve_type_schema(inner_ty, registry, 0))
+        }
+        let mt_obj = std.json.object()
+        mt_obj.push("schema", schema)
+        let content = std.json.object()
+        content.push(media_type, std.json.ObjectBuilder.finish(move mt_obj))
+        ro.push("content", std.json.ObjectBuilder.finish(move content))
+    }
+
+    std.json.ObjectBuilder.finish(move ro)
+}
+
+priv fn build_problem_response(description: str) -> std.json.Value {
+    let mt_obj = std.json.object()
+    mt_obj.push("schema", schema_ref("ProblemDetails"))
+    let content = std.json.object()
+    content.push(http.PROBLEM_MEDIA_TYPE, std.json.ObjectBuilder.finish(move mt_obj))
+    let ro = std.json.object()
+    ro.push("description", json_str(description))
+    ro.push("content", std.json.ObjectBuilder.finish(move content))
+    std.json.ObjectBuilder.finish(move ro)
+}

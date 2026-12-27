@@ -25,6 +25,22 @@ pub enum DocsUi {
     Scalar,
 }
 
+/// Interactive documentation UI routes and asset settings for [[FastApi]].
+pub struct DocsConfig {
+    pub docs_url: Option<str> = .Some("/docs"),
+    pub redoc_url: Option<str> = .Some("/redoc"),
+    pub docs_ui: DocsUi = .Swagger,
+    pub swagger_ui_parameters: Option<std.json.Value> = .None,
+    pub swagger_ui_init_oauth: Option<std.json.Value> = .None,
+    pub swagger_js_url: str = DEFAULT_SWAGGER_JS_URL,
+    pub swagger_css_url: str = DEFAULT_SWAGGER_CSS_URL,
+    pub swagger_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
+    pub redoc_js_url: str = DEFAULT_REDOC_JS_URL,
+    pub redoc_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
+    pub redoc_with_google_fonts: bool = true,
+    pub scalar_js_url: str = DEFAULT_SCALAR_JS_URL,
+}
+
 /// Configuration for [[swagger_ui_html]].
 pub struct SwaggerUiConfig {
     pub openapi_url: str = "/openapi.json",

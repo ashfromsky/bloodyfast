@@ -44,13 +44,28 @@ Load only what matches the current task — never guess Blood syntax or APIs by 
 ## Project Layout & Commands
 
 - **Manifest:** `package.blood` (locked in `package.lock`; update deps via `blood pkg add/remove/lock`).
-- **Sources:** `src/` (`namespace bloodyfast`).
+- **Sources:** `src/` (`namespace bloodyfast`, including subfolders such as `src/openapi/`).
 - **Tests:** sibling `*_tests.blood` files under `src/`.
 - **Docs:** `docs/fastapi-parity.md`.
 - **Scripts:**
   - `./scripts/check.sh` — runs `blood --version`, `blood check`, `blood lint`, and `blood test`.
   - `./scripts/sync-blood.sh [vX.Y.Z]` — updates `.reference/blood` and re-vendors `.agents/skills/blood/`.
 - **Direct CLI commands:** `blood check`, `blood lint`, `blood test` (inner loop: `blood test -k <name>`), `blood guide [topic]`, `blood map --sig <path>`, `blood show --docs <sym>`.
+
+## Code Architecture Rule (MANDATORY for all new features)
+
+Follow **flat `namespace bloodyfast` + vertical feature modules + unidirectional dependencies**:
+
+1. **Single package & namespace:** Keep new modules under `src/` with `namespace bloodyfast` (no child `package.blood` unless introducing a real `caps`, FFI, or optional-dependency boundary).
+2. **Fold by feature (3+ files → subfolder):** Keep a focused single-file feature at `src/<feature>.blood` (e.g. `src/docs.blood`, `src/errors.blood`). Once a feature spans 3+ files or grows past ~300–350 lines with distinct roles, split it into `src/<feature>/*.blood` (e.g. `src/openapi/{doc,schema,builder,json_helpers}.blood`), sharing internal helpers via `priv fn` rather than widening them to `pub`.
+3. **Unidirectional dependency direction (no cycles):**
+   - **Types & errors** (e.g. `errors.blood`, metadata DTOs) → no dependency on HTTP routing or `FastApi`.
+   - **Pure generators** (`src/openapi/`, `src/docs.blood`) → transform contracts/configs into `std.json.Value` / `html.Html` with zero dependency on `http.App` or `FastApi`.
+   - **Standalone `http.App` layers** (e.g. `src/middleware/{cors,logging,errors}.blood`, `bloodyfast.App`) → each feature is independently usable via `provide { ... }` without requiring `FastApi`.
+   - **Extractors** (e.g. `src/extractors/{auth,pagination}.blood`) → reusable typed helpers over `http.Request` / `http.Query`.
+   - **Thin facade** (`src/app.blood`, `FastApi`) → composes configs and prebuilt layers; do not copy domain logic or duplicate config fields into `FastApi`.
+4. **Grouped configs, no god-struct:** Place feature settings in their own config struct (`OpenApiConfig`, `DocsConfig`, future `CorsConfig`/error policy structs) and embed that struct in `FastApi` instead of flattening dozens of fields onto `FastApi`. Reuse domain structs directly in `FastApi.openapi_doc` / builders without manual field-by-field copying.
+5. **Progressive disclosure:** Every cross-cutting feature must work both standalone (direct layer/helper call) and out-of-the-box through `FastApi`. Do not port Python FastAPI runtime scaffolding (`APIRoute`, `Dependant`, custom DI solver).
 
 ## Architectural Invariants
 

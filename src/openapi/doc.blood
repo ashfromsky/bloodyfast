@@ -1,0 +1,139 @@
+/// OpenAPI 3.1 document configuration and [[ApiDoc]] builder over `http.ApiContract`.
+namespace bloodyfast
+
+/// Server entry in an OpenAPI 3.1 document.
+@derive(Eq, Show)
+pub struct OpenApiServer {
+    pub url: str,
+    pub description: str = "",
+}
+
+/// Tag entry in an OpenAPI 3.1 document.
+@derive(Eq, Show)
+pub struct OpenApiTag {
+    pub name: str,
+    pub description: str = "",
+}
+
+/// Top-level metadata and emission options for [[ApiDoc]].
+@derive(Eq, Show)
+pub struct OpenApiConfig {
+    pub title: str,
+    pub version: str = "1.0.0",
+    pub description: str = "",
+    pub servers: Vec<OpenApiServer> = [],
+    pub tags: Vec<OpenApiTag> = [],
+    pub include_problem_response: bool = true,
+}
+
+/// Builder combining [[OpenApiConfig]], one or more `http.ApiContract`s, and a [[SchemaRegistry]].
+pub struct ApiDoc {
+    pub config: OpenApiConfig,
+    pub contracts: Vec<http.ApiContract> = [],
+    pub registry: SchemaRegistry = SchemaRegistry.new(),
+}
+
+/// Creates a new [[ApiDoc]] from `config`.
+pub fn ApiDoc.new(move config: OpenApiConfig) -> ApiDoc {
+    ApiDoc { config }
+}
+
+/// Appends a `@derive(http.Api)` service contract to `doc`.
+pub fn ApiDoc.with_contract(move doc: ApiDoc, move contract: http.ApiContract) -> ApiDoc {
+    doc.contracts.push(move contract)
+    doc
+}
+
+/// Registers `T`'s [[std.JsonSchema]] under `name` in `doc.registry`.
+pub fn ApiDoc.with_schema<T: std.JsonSchema>(move doc: ApiDoc, name: str) -> ApiDoc {
+    doc.registry.register<T>(name)
+    doc
+}
+
+/// Registers a custom JSON Schema under `name` in `doc.registry`.
+pub fn ApiDoc.with_raw_schema(move doc: ApiDoc, name: str, move schema: std.json.Value) -> ApiDoc {
+    doc.registry.register_schema(name, move schema)
+    doc
+}
+
+/// Builds the full OpenAPI `3.1.0` document as a [[std.json.Value]].
+pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
+    let used_problem: bool = false
+    let doc_obj = std.json.object()
+    doc_obj.push("openapi", json_str("3.1.0"))
+    doc_obj.push("info", build_info(doc.config))
+
+    if doc.config.servers.len() > 0 {
+        let items = std.buf.new<std.json.Value>()
+        for srv in doc.config.servers {
+            let so = std.json.object()
+            so.push("url", json_str(srv.url))
+            if srv.description.len() > 0 {
+                so.push("description", json_str(srv.description))
+            }
+            items.push(std.json.ObjectBuilder.finish(move so))
+        }
+        doc_obj.push("servers", .List { items })
+    }
+
+    let tags_val = build_tags(doc.config, doc.contracts)
+    if tags_val is .Some(tv) {
+        doc_obj.push("tags", tv)
+    }
+
+    let all_eps: Vec<(str, http.EndpointContract)> = []
+    for c in doc.contracts {
+        for ep in c.endpoints {
+            all_eps.push((c.name.clone(), ep.clone()))
+        }
+    }
+
+    let paths = std.json.object()
+    for i in 0..all_eps.len() {
+        let path: str = all_eps[i].1.path
+        let already: bool = for k in 0..i {
+            if all_eps[k].1.path == path { break true }
+        } else {
+            false
+        }
+        if !already {
+            let methods = std.json.object()
+            for j in i..all_eps.len() {
+                let (svc_name, ep) = all_eps[j]
+                if ep.path == path {
+                    let op_val = build_operation(
+                        svc_name,
+                        ep,
+                        doc.registry,
+                        doc.config.include_problem_response,
+                        mut used_problem,
+                    )
+                    methods.push(std.text.lower(http.method_name(ep.method)), op_val)
+                }
+            }
+            paths.push(path, std.json.ObjectBuilder.finish(move methods))
+        }
+    }
+    doc_obj.push("paths", std.json.ObjectBuilder.finish(move paths))
+
+    let has_components: bool = doc.registry.len() > 0 || used_problem
+    if has_components {
+        let schemas = std.json.object()
+        for i in 0..doc.registry.names.len() {
+            schemas.push(doc.registry.names[i], doc.registry.schemas[i].clone())
+        }
+        if used_problem && !doc.registry.has("ProblemDetails") {
+            schemas.push("ProblemDetails", problem_details_schema())
+        }
+        let components = std.json.object()
+        components.push("schemas", std.json.ObjectBuilder.finish(move schemas))
+        doc_obj.push("components", std.json.ObjectBuilder.finish(move components))
+    }
+
+    std.json.ObjectBuilder.finish(move doc_obj)
+}
+
+/// Encodes `doc` as compact OpenAPI `3.1.0` JSON text.
+pub fn ApiDoc.to_json(doc: ApiDoc) -> str {
+    std.json.encode(doc.to_value())
+}

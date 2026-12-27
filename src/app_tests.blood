@@ -40,9 +40,11 @@ priv fn header_value(res: http.Response, target: str) -> Option<str> {
 
 test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes together" {
     let app = FastApi {
-        title: "Hello API",
-        version: "0.2.0",
-        description: "FastAPI-style service on Blood",
+        openapi: OpenApiConfig {
+            title: "Hello API",
+            version: "0.2.0",
+            description: "FastAPI-style service on Blood",
+        },
     }
         .include_router(HelloApi.Http.contract())
         .with_schema<Greeting>("Greeting")
@@ -99,14 +101,16 @@ test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes togethe
 
 test "app: supports Scalar UI, custom docs/openapi URLs, and custom asset URLs" {
     let app = FastApi {
-        title: "Scalar API",
+        openapi: OpenApiConfig { title: "Scalar API" },
         openapi_url: .Some("/api/schema.json"),
-        docs_url: .Some("/api/docs"),
-        redoc_url: .Some("/api/redoc"),
-        docs_ui: .Scalar,
-        scalar_js_url: "/static/scalar.js",
-        redoc_js_url: "/static/redoc.standalone.js",
-        redoc_with_google_fonts: false,
+        docs: DocsConfig {
+            docs_url: .Some("/api/docs"),
+            redoc_url: .Some("/api/redoc"),
+            docs_ui: .Scalar,
+            scalar_js_url: "/static/scalar.js",
+            redoc_js_url: "/static/redoc.standalone.js",
+            redoc_with_google_fonts: false,
+        },
     }.build()
 
     provide { EmptyApp } {
@@ -137,7 +141,7 @@ test "app: supports Scalar UI, custom docs/openapi URLs, and custom asset URLs" 
 
 test "app: disabling openapi_url disables openapi, docs, and redoc endpoints" {
     let app = FastApi {
-        title: "Headless API",
+        openapi: OpenApiConfig { title: "Headless API" },
         openapi_url: .None,
     }.build()
 
@@ -152,9 +156,11 @@ test "app: disabling openapi_url disables openapi, docs, and redoc endpoints" {
 
 test "app: disabling docs_url and redoc_url keeps openapi.json active" {
     let app = FastApi {
-        title: "Spec Only",
-        docs_url: .None,
-        redoc_url: .None,
+        openapi: OpenApiConfig { title: "Spec Only" },
+        docs: DocsConfig {
+            docs_url: .None,
+            redoc_url: .None,
+        },
     }.build()
 
     provide { EmptyApp } {
