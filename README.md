@@ -1,21 +1,35 @@
-# bloodyfast
+<div align="center">
 
-Experimental alpha web framework inspired by [FastAPI](https://fastapi.tiangolo.com/), extending its ideas onto the [Blood](https://github.com/anomalyco/blood) language (`v0.0.25`) as a thin layer over `pkg/http`.
+<img src="docs/assets/banner.png" alt="BloodyFast — APIs, bled dry." width="100%">
 
-## Goal
+<br>
 
-Fast, reliable agentic backend development on a specialized language:
+<img src="docs/assets/logo.svg" alt="BloodyFast" width="220">
 
-- Fast incremental `blood check`
-- Strict typing with explicit `needs`/`fails`/`provide` effects
-- Zero-socket in-memory HTTP tests via `http.Call.Loopback`
-- Automatic OpenAPI `3.1.0`, `/docs`, and `/redoc` generation
+**FastAPI, rebuilt in Blood.**
 
-## Status
+A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSchema`, `where` refinements, and `needs`/`provide`.
 
-> **Early alpha.** Both Blood (`v0.0.25`) and `bloodyfast` are under active development. APIs will change. Do not use in production.
+[Quickstart](#quickstart) · [Examples](examples/README.md) · [Parity matrix](docs/fastapi-parity.md) · [Blood](https://blood-lang.org)
 
-## Quick Example
+</div>
+
+> [!NOTE]
+> Early alpha targeting Blood **`v0.0.25`**. `bloodyfast` uses original [FastAPI](https://fastapi.tiangolo.com/) as a behavioral specification — without porting Python runtime internals. APIs will change. Do not use in production.
+
+## What's included
+
+- **Native `pkg/http` foundation** — routing, path/query/header/cookie/body/form parsing, typed `@derive(http.Api)` contracts, `needs`/`provide` dependency injection, and zero-socket `http.Call.Loopback` tests.
+- **OpenAPI `3.1.0` generator** (`src/openapi/`) — `ApiDoc`, `OpenApiConfig`, and `SchemaRegistry` emitting `info`, `servers`, `tags`, `paths`, `parameters` (including query-struct expansion), `requestBody`, and `components.schemas` with `$ref`.
+- **Interactive docs out of the box** (`src/docs.blood`, `src/app.blood`):
+  - `GET /openapi.json` — pre-rendered OpenAPI `3.1.0` JSON
+  - `GET /docs` — **Swagger UI** (default) or **Scalar** (`docs_ui: .Scalar`)
+  - `GET /redoc` — **ReDoc**
+- **Safe HTML escaping** — embedded JSON/script values escaped through `html.escape_*`.
+
+See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (structured RFC 9457 `422` validation errors, auth extractors, CORS/logging middleware).
+
+## Quickstart
 
 From [`examples/hello_api.blood`](examples/hello_api.blood):
 
@@ -61,10 +75,12 @@ pub layer ItemsApiLive: ItemsApi {
 
 pub fn build_app() -> bloodyfast.BuiltDocs {
     bloodyfast.FastApi {
-        title: "BloodyFast Hello API",
-        version: "0.1.0",
-        description: "FastAPI-style app serving OpenAPI 3.1, Swagger UI (/docs), and ReDoc (/redoc).",
-        docs_ui: .Swagger,
+        openapi: bloodyfast.OpenApiConfig {
+            title: "BloodyFast Hello API",
+            version: "0.1.0",
+            description: "FastAPI-style app serving OpenAPI 3.1, Swagger UI (/docs), and ReDoc (/redoc).",
+        },
+        docs: bloodyfast.DocsConfig { docs_ui: .Swagger },
     }
         .include_router(ItemsApi.Http.contract())
         .with_schema<Message>("Message")
@@ -90,19 +106,15 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 Requires Blood `v0.0.25`.
 
 ```sh
-blood check
-blood test
+./scripts/check.sh
+./scripts/bench.sh
 blood run hello_api.main
 ```
 
 Once running, open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/redoc`, or `http://127.0.0.1:8000/openapi.json`.
 
-## What Works Today
+## Brand assets
 
-- OpenAPI `3.1.0` document generation at `/openapi.json` with `components.schemas` and `$ref`
-- Swagger UI at `/docs` (default)
-- Scalar API Reference option (`docs_ui: .Scalar`)
-- ReDoc at `/redoc`
-- Zero-socket in-memory HTTP tests (`http.Call.Loopback`, `http.call`, `http.TestReq`)
-
-See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap.
+- `docs/assets/banner.png` — README hero banner (`1280×480`)
+- `docs/assets/logo.svg` — flat crimson horizontal lockup (outlined vector)
+- `docs/assets/logo-mark.svg` — standalone droplet-bolt icon mark
