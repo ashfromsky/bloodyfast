@@ -82,6 +82,8 @@ test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes togethe
             assert docs_body.contains("\"showCommonExtensions\": true") || docs_body.contains("\"showCommonExtensions\":true")
             assert docs_body.contains("SwaggerUIBundle.presets.apis")
             assert docs_body.contains("SwaggerUIBundle.SwaggerUIStandalonePreset")
+            assert !docs_body.contains("shortcut icon")
+            assert !docs_body.contains("fastapi.tiangolo.com")
 
             let redoc_res = http.call(.Get, "/redoc")
             assert redoc_res.status == 200u16
@@ -90,6 +92,8 @@ test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes togethe
             assert redoc_body.contains("<title>Hello API - ReDoc</title>")
             assert redoc_body.contains("redoc@2/bundles/redoc.standalone.js")
             assert redoc_body.contains("<redoc spec-url=\"/openapi.json\"></redoc>")
+            assert !redoc_body.contains("shortcut icon")
+            assert !redoc_body.contains("fastapi.tiangolo.com")
 
             let wrong_method = http.call(.Post, "/docs")
             assert wrong_method.status == 405u16
@@ -190,6 +194,20 @@ test "docs: merges custom swagger_ui_parameters while preserving defaults" {
     assert body.contains("\"showCommonExtensions\": true")
 }
 
+test "docs: emits favicon link only when caller configures one" {
+    let swagger = swagger_ui_html(SwaggerUiConfig {
+        title: "Custom Favicon",
+        swagger_favicon_url: "https://example.com/favicon.png",
+    }).into_str()
+    assert swagger.contains("<link rel=\"shortcut icon\" href=\"https://example.com/favicon.png\">")
+
+    let redoc = redoc_html(RedocConfig {
+        title: "Custom Favicon",
+        redoc_favicon_url: "https://example.com/redoc.png",
+    }).into_str()
+    assert redoc.contains("<link rel=\"shortcut icon\" href=\"https://example.com/redoc.png\">")
+}
+
 test "docs: escapes HTML/script characters in init_oauth, parameters, title, and URLs" {
     let oauth = std.json.object()
     oauth.push("appName", std.json.Value.Str { value: "Evil</script><script>alert(1)</script>" })
@@ -214,4 +232,37 @@ test "docs: escapes HTML/script characters in init_oauth, parameters, title, and
     assert body.contains("ui.initOAuth(")
     assert body.contains("\"clientId\":\"my-client\"")
     assert body.contains("url: \"/openapi.json?a=1'\\u0026b=2\"")
+}
+
+test "docs: renders BloodyFast Swagger theme by default and supports opting out" {
+    let themed = swagger_ui_html(SwaggerUiConfig {
+        title: "Themed <b>API</b>",
+        openapi_url: "/openapi.json?a=1&b=2",
+    }).into_str()
+    assert themed.contains("bf-topbar")
+    assert themed.contains("bf-load-line")
+    assert themed.contains("bf-blood-layer")
+    assert themed.contains("bf-drips")
+    assert themed.contains(".swagger-ui .info .title small{display:none!important}")
+    assert themed.contains("@keyframes bfDripFall")
+    assert themed.contains("@keyframes bfDripSwell")
+    assert themed.contains("@keyframes bfSweep")
+    assert themed.contains("prefers-reduced-motion")
+    assert themed.contains("href=\"/openapi.json?a=1&amp;b=2\"")
+    assert !themed.contains("Themed <b>API</b>")
+    assert themed.contains("Themed &lt;b&gt;API&lt;/b&gt;")
+
+    let offline = swagger_ui_html(SwaggerUiConfig {
+        title: "Offline UI",
+        with_google_fonts: false,
+    }).into_str()
+    assert offline.contains("bf-topbar")
+    assert !offline.contains("fonts.googleapis.com")
+
+    let plain = swagger_ui_html(SwaggerUiConfig {
+        title: "Plain UI",
+        theme: .Default,
+    }).into_str()
+    assert !plain.contains("bf-topbar")
+    assert !plain.contains("bf-load-line")
 }

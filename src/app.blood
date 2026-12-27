@@ -74,6 +74,8 @@ pub fn FastApi.render_docs_html(app: FastApi) -> html.Html {
             swagger_js_url: app.docs.swagger_js_url.clone(),
             swagger_css_url: app.docs.swagger_css_url.clone(),
             swagger_favicon_url: app.docs.swagger_favicon_url.clone(),
+            theme: app.docs.swagger_theme,
+            with_google_fonts: app.docs.swagger_with_google_fonts,
             init_oauth: clone_opt_json(app.docs.swagger_ui_init_oauth),
             swagger_ui_parameters: clone_opt_json(app.docs.swagger_ui_parameters),
         }),

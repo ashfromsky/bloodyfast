@@ -59,6 +59,7 @@ pub fn ApiDoc.with_raw_schema(move doc: ApiDoc, name: str, move schema: std.json
 /// Builds the full OpenAPI `3.1.0` document as a [[std.json.Value]].
 pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
     let used_problem: bool = false
+    let used_validation: bool = false
     let doc_obj = std.json.object()
     doc_obj.push("openapi", json_str("3.1.0"))
     doc_obj.push("info", build_info(doc.config))
@@ -107,6 +108,7 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
                         doc.registry,
                         doc.config.include_problem_response,
                         mut used_problem,
+                        mut used_validation,
                     )
                     methods.push(std.text.lower(http.method_name(ep.method)), op_val)
                 }
@@ -116,7 +118,7 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
     }
     doc_obj.push("paths", std.json.ObjectBuilder.finish(move paths))
 
-    let has_components: bool = doc.registry.len() > 0 || used_problem
+    let has_components: bool = doc.registry.len() > 0 || used_problem || used_validation
     if has_components {
         let schemas = std.json.object()
         for i in 0..doc.registry.names.len() {
@@ -124,6 +126,14 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
         }
         if used_problem && !doc.registry.has("ProblemDetails") {
             schemas.push("ProblemDetails", problem_details_schema())
+        }
+        if used_validation {
+            if !doc.registry.has("ValidationError") {
+                schemas.push("ValidationError", ValidationError.json_schema())
+            }
+            if !doc.registry.has("ValidationProblem") {
+                schemas.push("ValidationProblem", validation_problem_schema_with(schema_ref("ValidationError")))
+            }
         }
         let components = std.json.object()
         components.push("schemas", std.json.ObjectBuilder.finish(move schemas))

@@ -1,0 +1,186 @@
+/// Opt-in `http.App` layer normalizing `@derive(http.Api)` parameter and JSON errors into `422` [[ValidationProblem]].
+namespace bloodyfast
+
+/// Wrapping `http.App` layer that rewrites `pkg/http` parameter and JSON-body parse errors
+/// into uniform `422 Unprocessable Entity` `application/problem+json` [[ValidationProblem]] payloads.
+///
+/// Valid responses, business errors, and already-structured [[ValidationProblem]] responses pass through unchanged.
+pub layer Validation422: http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        normalize_validation_response(http.App.handle(mut req))
+    }
+}
+
+/// Normalizes a `pkg/http` `400`/`404` parameter-parse error or `422` [[http.JsonBodyProblem]]
+/// into a `422` [[ValidationProblem]], leaving all other responses untouched.
+pub fn normalize_validation_response(move res: http.Response) -> http.Response {
+    if res.status != 400u16 && res.status != 404u16 && res.status != 422u16 {
+        return res
+    }
+    if !is_problem_media_type(res.content_type) {
+        return res
+    }
+    let body_text: str = match res.body {
+        .Text(t) => t.clone(),
+        _ => return res,
+    }
+    let normalized: Option<ValidationProblem> = if res.status == 422u16 {
+        normalize_json_body_422(body_text)
+    } else if res.status == 400u16 {
+        normalize_param_400(body_text)
+    } else {
+        normalize_path_404(body_text)
+    }
+    let .Some(prob) = normalized else {
+        return res
+    }
+    let saved_headers: str = res.headers.clone()
+    let out: http.Response = prob.into_response()
+    out.headers = saved_headers
+    out
+}
+
+priv fn is_problem_media_type(ct: str) -> bool {
+    ct == http.PROBLEM_MEDIA_TYPE || ct.starts_with("application/problem+json;")
+}
+
+priv fn normalize_json_body_422(body_text: str) -> Option<ValidationProblem> {
+    let parsed: std.json.Value = try {
+        std.json.Value.parse(body_text)?
+    } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    if parsed.get_view("errors") is .Some(_) {
+        return .None
+    }
+    let jp: http.JsonBodyProblem = try {
+        std.json.decode<http.JsonBodyProblem>(body_text)?
+    } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let loc: Vec<str> = match jp.field {
+        .Some(f) if f.len() > 0 => ["body", f.clone()],
+        _ => ["body"],
+    }
+    let err_type: str = if jp.found == "missing value" {
+        "missing"
+    } else {
+        "json_invalid"
+    }
+    let msg: str = if jp.problem.detail.len() > 0 {
+        jp.problem.detail.clone()
+    } else {
+        "invalid JSON: expected ${jp.expected}, found ${jp.found}"
+    }
+    let detail: str = msg.clone()
+    .Some(ValidationProblem.new([ValidationError.new(loc, msg, err_type)]).with_detail(detail))
+}
+
+priv fn normalize_param_400(body_text: str) -> Option<ValidationProblem> {
+    let prob: http.ProblemDetails = try {
+        std.json.decode<http.ProblemDetails>(body_text)?
+    } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let d: str = prob.detail
+    if d.len() == 0 {
+        return .None
+    }
+    let parsed: Option<(Vec<str>, str)> = match_param_400_detail(d)
+    let .Some((loc, err_type)) = parsed else {
+        return .None
+    }
+    let msg: str = d.clone()
+    .Some(ValidationProblem.new([ValidationError.new(loc, msg, err_type)]).with_detail(d.clone()))
+}
+
+priv fn normalize_path_404(body_text: str) -> Option<ValidationProblem> {
+    let prob: http.ProblemDetails = try {
+        std.json.decode<http.ProblemDetails>(body_text)?
+    } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let d: str = prob.detail
+    if d.len() == 0 {
+        return .None
+    }
+    let err_type: Option<str> = if d == "missing path parameter" {
+        .Some("missing")
+    } else if d == "invalid path parameter segment" {
+        .Some("value_error.invalid")
+    } else if d.starts_with("value overflows ") {
+        .Some("value_error.overflow")
+    } else if d.starts_with("expected ") {
+        .Some("type_error.path")
+    } else {
+        .None
+    }
+    let .Some(kind) = err_type else {
+        return .None
+    }
+    .Some(ValidationProblem.new([ValidationError.new(["path"], d.clone(), kind)]).with_detail(d.clone()))
+}
+
+priv fn match_param_400_detail(d: str) -> Option<(Vec<str>, str)> {
+    if extract_after_prefix(d, "missing required query parameter '") is .Some(name) {
+        return .Some((["query", name], "missing"))
+    }
+    if extract_after_prefix(d, "duplicate query parameter '") is .Some(name) {
+        return .Some((["query", name], "value_error.duplicate"))
+    }
+    if extract_after_prefix(d, "invalid query parameter '") is .Some(name) {
+        return .Some((["query", name], "value_error.invalid"))
+    }
+    if d == "query string is not valid UTF-8" || d.starts_with("malformed query parameter ") {
+        return .Some((["query"], "value_error.malformed"))
+    }
+    if extract_after_prefix(d, "missing required header '") is .Some(name) {
+        return .Some((["header", name], "missing"))
+    }
+    if extract_after_prefix(d, "invalid header '") is .Some(name) {
+        return .Some((["header", name], "value_error.invalid"))
+    }
+    if extract_after_prefix(d, "missing required cookie '") is .Some(name) {
+        return .Some((["cookie", name], "missing"))
+    }
+    if extract_after_prefix(d, "invalid cookie '") is .Some(name) {
+        return .Some((["cookie", name], "value_error.invalid"))
+    }
+    if extract_after_prefix(d, "missing required form field '") is .Some(name) {
+        return .Some((["body", name], "missing"))
+    }
+    if extract_after_prefix(d, "duplicate form field '") is .Some(name) {
+        return .Some((["body", name], "value_error.duplicate"))
+    }
+    if extract_after_prefix(d, "invalid form field '") is .Some(name) {
+        return .Some((["body", name], "value_error.invalid"))
+    }
+    if d == "form body is not valid UTF-8" || d.starts_with("malformed form field ") {
+        return .Some((["body"], "value_error.malformed"))
+    }
+    if d == "malformed or disallowed percent-escape in path parameter"
+        || d.starts_with("malformed percent-escape or invalid UTF-8 at byte ") {
+        return .Some((["path"], "value_error.malformed"))
+    }
+    .None
+}
+
+priv fn extract_after_prefix(s: str, prefix: str) -> Option<str> {
+    if !s.starts_with(prefix) {
+        return .None
+    }
+    let start: u64 = prefix.len()
+    let end: u64 = try {
+        s.find_from("'", start)?
+    } catch {
+        NotFound {} => return .None,
+    }
+    if end <= start {
+        return .None
+    }
+    .Some(s[start..end].clone())
+}

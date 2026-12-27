@@ -75,6 +75,7 @@ priv fn build_operation(
     registry: SchemaRegistry,
     include_problem: bool,
     mut used_problem: bool,
+    mut used_validation: bool,
 ) -> std.json.Value {
     let op = std.json.object()
     if ep.operation.len() > 0 {
@@ -151,12 +152,12 @@ priv fn build_operation(
     responses.push(status_key, build_success_response(ep.status, ep.response_type, registry))
 
     if include_problem && has_inputs {
-        used_problem = true
-        responses.push("422", build_problem_response("Validation Error"))
+        used_validation = true
+        responses.push("422", build_problem_ref_response("Validation Error", "ValidationProblem"))
     }
     if include_problem && ep.errors.len() > 0 {
         used_problem = true
-        responses.push("default", build_problem_response("Error Response"))
+        responses.push("default", build_problem_ref_response("Error Response", "ProblemDetails"))
     }
 
     op.push("responses", std.json.ObjectBuilder.finish(move responses))
@@ -199,9 +200,9 @@ priv fn build_success_response(status: u16, resp_type: str, registry: SchemaRegi
     std.json.ObjectBuilder.finish(move ro)
 }
 
-priv fn build_problem_response(description: str) -> std.json.Value {
+priv fn build_problem_ref_response(description: str, schema_name: str) -> std.json.Value {
     let mt_obj = std.json.object()
-    mt_obj.push("schema", schema_ref("ProblemDetails"))
+    mt_obj.push("schema", schema_ref(schema_name))
     let content = std.json.object()
     content.push(http.PROBLEM_MEDIA_TYPE, std.json.ObjectBuilder.finish(move mt_obj))
     let ro = std.json.object()

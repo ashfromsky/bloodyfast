@@ -183,3 +183,37 @@ pub fn bench_app_crud_roundtrip(mut b: std.perf.Bencher) -> u64 {
         }
     }
 }
+
+pub fn bench_validation_422(mut b: std.perf.Bencher) -> u64 {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.Validation422 } {
+            provide { bloodyfast.App(move app) } {
+                let last: u64 = 0u64
+                while b.step() {
+                    let h: u64 = FNV_OFFSET
+                    let v = bloodyfast.Validator.new()
+                    v.non_empty(["body", "name"], "")
+                    v.gt(["body", "price"], -1.0f64, 0.0f64)
+                    v.ge(["query", "limit"], 0i64, 1i64)
+                    let res_v: bloodyfast.ValidationProblem = match v.finish() {
+                        .Err(p) => p,
+                        .Ok(_) => bloodyfast.ValidationProblem.new([]),
+                    }
+                    h = fnv_str(h, std.json.encode(res_v))
+
+                    let missing_h = http.call_req(http.TestReq.get("/items/42?limit=10"))
+                    assert missing_h.status == 422u16
+                    h = hash_test_res(h, missing_h)
+
+                    let bad_json = http.call_req(http.TestReq.post("/items").body_json("{bad"))
+                    assert bad_json.status == 422u16
+                    h = hash_test_res(h, bad_json)
+
+                    last = std.u64.black_box(h)
+                }
+                last
+            }
+        }
+    }
+}

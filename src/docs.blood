@@ -13,8 +13,8 @@ pub const DEFAULT_REDOC_JS_URL: str = "https://cdn.jsdelivr.net/npm/redoc@2/bund
 /// Default CDN URL for Scalar API Reference JS bundle.
 pub const DEFAULT_SCALAR_JS_URL: str = "https://cdn.jsdelivr.net/npm/@scalar/api-reference"
 
-/// Default favicon URL used by Swagger UI and ReDoc pages.
-pub const DEFAULT_DOCS_FAVICON_URL: str = "https://fastapi.tiangolo.com/img/favicon.png"
+/// Default favicon URL used by Swagger UI and ReDoc pages (empty omits `<link rel="shortcut icon">`).
+pub const DEFAULT_DOCS_FAVICON_URL: str = ""
 
 /// Documentation UI served at `docs_url` (default `/docs`).
 @derive(Copy, Eq, Show)
@@ -30,6 +30,8 @@ pub struct DocsConfig {
     pub docs_url: Option<str> = .Some("/docs"),
     pub redoc_url: Option<str> = .Some("/redoc"),
     pub docs_ui: DocsUi = .Swagger,
+    pub swagger_theme: SwaggerTheme = .BloodyFast,
+    pub swagger_with_google_fonts: bool = true,
     pub swagger_ui_parameters: Option<std.json.Value> = .None,
     pub swagger_ui_init_oauth: Option<std.json.Value> = .None,
     pub swagger_js_url: str = DEFAULT_SWAGGER_JS_URL,
@@ -48,6 +50,8 @@ pub struct SwaggerUiConfig {
     pub swagger_js_url: str = DEFAULT_SWAGGER_JS_URL,
     pub swagger_css_url: str = DEFAULT_SWAGGER_CSS_URL,
     pub swagger_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
+    pub theme: SwaggerTheme = .BloodyFast,
+    pub with_google_fonts: bool = true,
     pub init_oauth: Option<std.json.Value> = .None,
     pub swagger_ui_parameters: Option<std.json.Value> = .None,
 }
@@ -101,7 +105,15 @@ pub fn swagger_ui_html(cfg: SwaggerUiConfig) -> html.Html {
     }
     out.push("<title>")
     out.push(html.escape_text(cfg.title))
-    out.push("</title>\n</head>\n<body>\n<div id=\"swagger-ui\"></div>\n<script src=\"")
+    out.push("</title>\n")
+    if cfg.theme is .BloodyFast {
+        push_bloodyfast_swagger_head(mut out, cfg.with_google_fonts)
+    }
+    out.push("</head>\n<body>\n")
+    if cfg.theme is .BloodyFast {
+        push_bloodyfast_swagger_topbar(mut out, cfg.openapi_url)
+    }
+    out.push("<div id=\"swagger-ui\"></div>\n<script src=\"")
     out.push(html.escape_attr(cfg.swagger_js_url))
     out.push("\"></script>\n<script>\nconst ui = SwaggerUIBundle({\n    url: ")
     out.push(html_safe_json(std.json.Value.Str { value: cfg.openapi_url.clone() }))

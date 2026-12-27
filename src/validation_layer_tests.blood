@@ -1,0 +1,158 @@
+namespace bloodyfast
+
+@derive(std.Json, Eq, Show)
+priv struct LayerItemIn {
+    name: str,
+    price: i64,
+}
+
+@derive(std.Json, Eq, Show)
+priv struct LayerItemOut {
+    id: u64,
+    name: str,
+    tenant: str,
+    limit: u64,
+}
+
+@derive(Copy, Eq, Show)
+priv enum LayerErr {
+    NotFound,
+    Conflict,
+}
+
+impl http.Status for LayerErr {
+    fn status(e: Self) -> u16 {
+        match e {
+            LayerErr.NotFound => 404u16,
+            LayerErr.Conflict => 409u16,
+        }
+    }
+}
+
+@derive(http.Api)
+priv service LayerItemsApi {
+    @http.get(path: "/items/{id}", public: true)
+    @http.query_params(limit: "limit")
+    @http.headers(tenant: "X-Tenant")
+    fn get_item(id: u64, limit: u64, tenant: str) -> LayerItemOut fails { LayerErr }
+
+    @http.post(path: "/items", status: 201, public: true)
+    fn create_item(body: LayerItemIn) -> http.With<LayerItemOut>
+}
+
+priv layer LayerItemsApiLive: LayerItemsApi {
+    fn get_item(id: u64, limit: u64, tenant: str) -> LayerItemOut fails { LayerErr } {
+        if id == 999u64 {
+            fail .NotFound
+        }
+        if id == 888u64 {
+            fail .Conflict
+        }
+        LayerItemOut { id, name: "ok", tenant: tenant.clone(), limit }
+    }
+
+    fn create_item(body: LayerItemIn) -> http.With<LayerItemOut> {
+        http.With.created<LayerItemOut>(LayerItemOut {
+            id: 1u64,
+            name: body.name.clone(),
+            tenant: "default",
+            limit: body.price.to_u64(),
+        })
+    }
+}
+
+priv fn assert_422_error(
+    res: http.TestRes,
+    want_loc0: str,
+    want_loc1: Option<str>,
+    want_type: str,
+) {
+    assert res.status == 422u16
+    assert res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+    let prob: ValidationProblem = res.json<ValidationProblem>() catch {
+        _ => {
+            assert false
+            return
+        },
+    }
+    assert prob.problem.status == .Some(422u16)
+    assert prob.problem.title == VALIDATION_TITLE
+    assert prob.errors.len() == 1u64
+    let e = prob.errors[0]
+    assert e.loc[0] == want_loc0
+    match want_loc1 {
+        .Some(seg) => assert e.loc.len() == 2u64 && e.loc[1] == seg,
+        .None => assert e.loc.len() == 1u64,
+    }
+    assert e.err_type == want_type
+    assert e.msg.len() > 0u64
+}
+
+test "validation_layer: normalizes missing/invalid query, header, path, and JSON body errors to 422" {
+    provide { LayerItemsApiLive, LayerItemsApi.Http.App } {
+        provide { Validation422 } {
+            let ok = http.call_req(
+                http.TestReq.get("/items/7?limit=10").header("X-Tenant", "acme"),
+            )
+            assert ok.status == 200u16
+            let item: LayerItemOut = ok.json<LayerItemOut>()?
+            assert item == LayerItemOut { id: 7u64, name: "ok", tenant: "acme", limit: 10u64 }
+
+            let missing_q = http.call_req(
+                http.TestReq.get("/items/7").header("X-Tenant", "acme"),
+            )
+            assert_422_error(missing_q, "query", .Some("limit"), "missing")
+
+            let bad_q = http.call_req(
+                http.TestReq.get("/items/7?limit=abc").header("X-Tenant", "acme"),
+            )
+            assert_422_error(bad_q, "query", .Some("limit"), "value_error.invalid")
+
+            let missing_h = http.call_req(
+                http.TestReq.get("/items/7?limit=10"),
+            )
+            assert_422_error(missing_h, "header", .Some("X-Tenant"), "missing")
+
+            let bad_path = http.call_req(
+                http.TestReq.get("/items/not-a-number?limit=10").header("X-Tenant", "acme"),
+            )
+            assert_422_error(bad_path, "path", .None, "type_error.path")
+
+            let bad_json = http.call_req(
+                http.TestReq.post("/items").body_json("{bad"),
+            )
+            assert_422_error(bad_json, "body", .None, "json_invalid")
+
+            let missing_field = http.call_req(
+                http.TestReq.post("/items").body_json("{\"name\":\"widget\"}"),
+            )
+            assert_422_error(missing_field, "body", .Some("price"), "missing")
+
+            let biz_404 = http.call_req(
+                http.TestReq.get("/items/999?limit=10").header("X-Tenant", "acme"),
+            )
+            assert biz_404.status == 404u16
+
+            let biz_409 = http.call_req(
+                http.TestReq.get("/items/888?limit=10").header("X-Tenant", "acme"),
+            )
+            assert biz_409.status == 409u16
+        }
+    }
+}
+
+test "validation_layer: leaves custom 400 problem and existing ValidationProblem unchanged" {
+    let custom_400: http.Response = http.problem(400u16, "insufficient balance")
+    let kept_400 = normalize_validation_response(move custom_400)
+    assert kept_400.status == 400u16
+    assert response_text(kept_400).contains("insufficient balance")
+
+    let existing: http.Response = ValidationProblem.new([
+        ValidationError.new(["body", "price"], "must be > 0", "value_error.number.not_gt"),
+    ]).into_response()
+    let kept_422 = normalize_validation_response(move existing)
+    assert kept_422.status == 422u16
+    let decoded: ValidationProblem = std.json.decode<ValidationProblem>(response_text(kept_422))?
+    assert decoded.errors.len() == 1u64
+    assert decoded.errors[0].msg == "must be > 0"
+}
