@@ -1,0 +1,130 @@
+namespace bloodyfast
+
+priv const ERR_OK_ID: u32 = 1u32
+priv const ERR_BAD_ID: u32 = 2u32
+priv const ERR_UNPROCESSABLE_ID: u32 = 3u32
+priv const ERR_BOOM_ID: u32 = 4u32
+priv const ERR_PROBLEM_ID: u32 = 5u32
+
+@derive(std.Json, Eq, Show)
+priv struct CustomProblem {
+    @std.Json(flatten: true) problem: http.ProblemDetails,
+    code: str,
+}
+
+priv layer ErrorTestApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/ok", ERR_OK_ID)?
+        b.add(.Get, "/bad", ERR_BAD_ID)?
+        b.add(.Get, "/unprocessable", ERR_UNPROCESSABLE_ID)?
+        b.add(.Get, "/boom", ERR_BOOM_ID)?
+        b.add(.Get, "/problem", ERR_PROBLEM_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == ERR_OK_ID {
+            return http.Response.ok("hello")
+        }
+        if req.route_id() == ERR_BAD_ID {
+            return http.Response.text(400u16, "missing id\n")
+        }
+        if req.route_id() == ERR_UNPROCESSABLE_ID {
+            return http.Response.text(422u16, "invalid payload")
+        }
+        if req.route_id() == ERR_BOOM_ID {
+            return http.Response.text(500u16, "db password=secret")
+        }
+        if req.route_id() == ERR_PROBLEM_ID {
+            let p = CustomProblem {
+                problem: http.ProblemDetails {
+                    kind: "https://example.com/probs/conflict",
+                    title: "Conflict",
+                    status: .Some(409u16),
+                    detail: "already exists",
+                },
+                code: "duplicate_key",
+            }
+            return http.Response.problem_json(409u16, p)
+        }
+        http.Response.status(404u16)
+    }
+}
+
+test "errors: normalizes 400, 404, 405 (preserving Allow), and 422 to RFC 9457" {
+    provide { ErrorTestApp, ErrorFormat(.Redact) } {
+        let bad = http.call_req(http.TestReq.get("/bad"))
+        assert bad.status == 400u16
+        assert bad.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let bad_p: http.ProblemDetails = bad.json<http.ProblemDetails>()?
+        assert bad_p.status == .Some(400u16)
+        assert bad_p.title == "Bad Request"
+        assert bad_p.detail == "missing id"
+
+        let missing = http.call_req(http.TestReq.get("/missing"))
+        assert missing.status == 404u16
+        assert missing.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let missing_p: http.ProblemDetails = missing.json<http.ProblemDetails>()?
+        assert missing_p.status == .Some(404u16)
+        assert missing_p.title == "Not Found"
+        assert missing_p.detail == ""
+
+        let wrong_method = http.call_req(http.TestReq.post("/ok"))
+        assert wrong_method.status == 405u16
+        assert wrong_method.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        assert wrong_method.header("allow") is .Some(allow) && allow.contains("GET")
+        let wm_p: http.ProblemDetails = wrong_method.json<http.ProblemDetails>()?
+        assert wm_p.status == .Some(405u16)
+        assert wm_p.title == "Method Not Allowed"
+
+        let unproc = http.call_req(http.TestReq.get("/unprocessable"))
+        assert unproc.status == 422u16
+        assert unproc.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let unproc_p: http.ProblemDetails = unproc.json<http.ProblemDetails>()?
+        assert unproc_p.status == .Some(422u16)
+        assert unproc_p.title == "Unprocessable Content"
+        assert unproc_p.detail == "invalid payload"
+    }
+}
+
+test "errors: 500 redacts detail under Redact and exposes it under IncludeDetails" {
+    provide { ErrorTestApp, ErrorFormat(.Redact) } {
+        let res = http.call_req(http.TestReq.get("/boom"))
+        assert res.status == 500u16
+        assert res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let p: http.ProblemDetails = res.json<http.ProblemDetails>()?
+        assert p.status == .Some(500u16)
+        assert p.title == "Internal Server Error"
+        assert p.detail == ""
+        assert !res.body_text()?.contains("secret")
+    }
+
+    provide { ErrorTestApp, ErrorFormat(.IncludeDetails) } {
+        let res = http.call_req(http.TestReq.get("/boom"))
+        assert res.status == 500u16
+        assert res.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let p: http.ProblemDetails = res.json<http.ProblemDetails>()?
+        assert p.status == .Some(500u16)
+        assert p.title == "Internal Server Error"
+        assert p.detail == "db password=secret"
+    }
+}
+
+test "errors: passes 200 and existing application/problem+json responses through untouched" {
+    provide { ErrorTestApp, ErrorFormat(.Redact) } {
+        let ok = http.call_req(http.TestReq.get("/ok"))
+        assert ok.status == 200u16
+        assert ok.content_type() == .Some("text/plain")
+        assert ok.body_text()? == "hello"
+
+        let prob = http.call_req(http.TestReq.get("/problem"))
+        assert prob.status == 409u16
+        assert prob.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+        let cp: CustomProblem = prob.json<CustomProblem>()?
+        assert cp.problem.kind == "https://example.com/probs/conflict"
+        assert cp.problem.detail == "already exists"
+        assert cp.code == "duplicate_key"
+    }
+}
