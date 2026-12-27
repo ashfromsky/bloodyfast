@@ -63,6 +63,15 @@ Load only what matches the current task — never guess Blood syntax or APIs by 
 - **In-memory HTTP tests only:** Test all endpoints and middleware via `provide { ..., http.Call.Loopback }` or `http.call` / `http.call_req` + `http.TestReq` with zero real sockets.
 - **No stubs or speculative code:** Every step must compile cleanly and pass `blood check`, `blood lint`, and `blood test`.
 
+## Workflow Pace, Branches & Commits
+
+These rules apply to every task going forward:
+
+- **New branch per task:** Before starting work on a new task, automatically create a separate branch from the up-to-date base branch using a conventional prefix: `feat/<short-slug>`, `fix/<short-slug>`, `docs/<short-slug>`, `refactor/<short-slug>`, or `chore/<short-slug>` (e.g., `feat/cors-middleware`, `docs/agents-and-readme`).
+- **Autonomous atomic commits:** Commit independently as logical units of work finish, grouping changes by topic and kind (separate feature code from tests or docs whenever combining them would exceed the limit). Write commit messages in Conventional Commits format (`feat(scope): ...`, `fix(scope): ...`, `docs: ...`, `chore: ...`).
+- **Hard 300-LOC commit limit:** Run `git diff --cached --stat` before every commit. If the staged diff exceeds ~300 lines of code, split it into multiple meaningful, compiling commits.
+- **Pre-commit verification:** Every commit touching Blood code must pass `blood check` and `blood test` without errors.
+
 ## Workflow & Safety
 
 - Check `git status` before editing; preserve unrelated user changes.
