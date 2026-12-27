@@ -1,0 +1,185 @@
+/// Canonical `bloodyfast` benchmarks with deterministic FNV-1a checksums verified via `--sums`.
+namespace bloodyfast_bench
+
+priv const FNV_OFFSET: u64 = 14695981039346656037u64
+priv const FNV_PRIME: u64 = 1099511628211u64
+
+@overflow(wrap)
+priv fn fnv_byte(h: u64, b: u8) -> u64 {
+    (h ^ b.to_u64()) * FNV_PRIME
+}
+
+@overflow(wrap)
+priv fn fnv_u64(h: u64, v: u64) -> u64 {
+    let acc: u64 = h
+    for i in 0..8 {
+        let shift: u64 = i * 8u64
+        acc = fnv_byte(acc, ((v >> shift) & 0xffu64).to_u8())
+    }
+    acc
+}
+
+priv fn fnv_bytes(h: u64, data: [u8]) -> u64 {
+    let acc: u64 = h
+    for b in data {
+        acc = fnv_byte(acc, b)
+    }
+    fnv_u64(acc, data.len())
+}
+
+priv fn fnv_str(h: u64, s: str) -> u64 {
+    let view: [u8] = s
+    fnv_bytes(h, view)
+}
+
+priv fn hash_test_res(h: u64, res: http.TestRes) -> u64 {
+    let acc: u64 = fnv_u64(h, res.status.to_u64())
+    match res.content_type() {
+        .Some(c) => {
+            acc = fnv_str(acc, c)
+        }
+        .None => {}
+    }
+    fnv_bytes(acc, res.body.view_of())
+}
+
+pub fn bench_openapi_build(mut b: std.perf.Bencher) -> u64 {
+    let contracts = reference_contracts()
+    let last: u64 = 0u64
+    while b.step() {
+        let doc = bloodyfast.ApiDoc.new(reference_openapi_config())
+        for c in contracts {
+            doc = doc.with_contract(c.clone())
+        }
+        let raw: str = doc
+            .with_schema<Item>("Item")
+            .with_schema<CreateItem>("CreateItem")
+            .with_schema<ItemFilter>("ItemFilter")
+            .to_json()
+        assert raw.len() > 0
+        let h: u64 = fnv_str(FNV_OFFSET, raw)
+        last = std.u64.black_box(h)
+    }
+    last
+}
+
+pub fn bench_docs_swagger_html(mut b: std.perf.Bencher) -> u64 {
+    let oauth_obj = std.json.object()
+    oauth_obj.push("appName", std.json.Value.Str { value: "Bench</script>App" })
+    oauth_obj.push("clientId", std.json.Value.Str { value: "bench-client" })
+    let oauth = std.json.ObjectBuilder.finish(move oauth_obj)
+
+    let params_obj = std.json.object()
+    params_obj.push("syntaxHighlight", std.json.Value.Bool { value: false })
+    params_obj.push("deepLinking", std.json.Value.Bool { value: false })
+    let params = std.json.ObjectBuilder.finish(move params_obj)
+
+    let last: u64 = 0u64
+    while b.step() {
+        let page: str = bloodyfast.swagger_ui_html(bloodyfast.SwaggerUiConfig {
+            title: "BloodyFast Reference API - Swagger UI",
+            openapi_url: "/openapi.json?v=1&mode=full",
+            init_oauth: .Some(oauth.clone()),
+            swagger_ui_parameters: .Some(params.clone()),
+        }).into_str()
+        assert page.len() > 0
+        let h: u64 = fnv_str(FNV_OFFSET, page)
+        last = std.u64.black_box(h)
+    }
+    last
+}
+
+pub fn bench_docs_redoc_and_scalar_html(mut b: std.perf.Bencher) -> u64 {
+    let last: u64 = 0u64
+    while b.step() {
+        let redoc: str = bloodyfast.redoc_html(bloodyfast.RedocConfig {
+            title: "BloodyFast Reference API - ReDoc",
+            openapi_url: "/openapi.json",
+            with_google_fonts: false,
+        }).into_str()
+        let scalar: str = bloodyfast.scalar_html(bloodyfast.ScalarConfig {
+            title: "BloodyFast Reference API - API Reference",
+            openapi_url: "/openapi.json",
+        }).into_str()
+        assert redoc.len() > 0 && scalar.len() > 0
+        let h: u64 = fnv_str(fnv_str(FNV_OFFSET, redoc), scalar)
+        last = std.u64.black_box(h)
+    }
+    last
+}
+
+pub fn bench_app_docs_routes(mut b: std.perf.Bencher) -> u64 {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let last: u64 = 0u64
+            while b.step() {
+                let h: u64 = FNV_OFFSET
+                let spec = http.call_req(http.TestReq.get("/openapi.json"))
+                assert spec.status == 200u16
+                h = hash_test_res(h, spec)
+
+                let docs = http.call_req(http.TestReq.get("/docs"))
+                assert docs.status == 200u16
+                h = hash_test_res(h, docs)
+
+                let redoc = http.call_req(http.TestReq.get("/redoc"))
+                assert redoc.status == 200u16
+                h = hash_test_res(h, redoc)
+
+                let bad_method = http.call_req(http.TestReq.post("/docs"))
+                assert bad_method.status == 405u16
+                h = hash_test_res(h, bad_method)
+
+                let missing = http.call_req(http.TestReq.get("/does-not-exist"))
+                assert missing.status == 404u16
+                h = hash_test_res(h, missing)
+
+                last = std.u64.black_box(h)
+            }
+            last
+        }
+    }
+}
+
+pub fn bench_app_crud_roundtrip(mut b: std.perf.Bencher) -> u64 {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let last: u64 = 0u64
+            while b.step() {
+                let h: u64 = FNV_OFFSET
+                let got = http.call_req(
+                    http.TestReq.get("/items/42?limit=10&cursor=abc").header("X-Tenant", "acme"),
+                )
+                assert got.status == 200u16
+                h = hash_test_res(h, got)
+
+                let created = http.call_req(
+                    http.TestReq.post("/items").json<CreateItem>(CreateItem { name: "widget" }),
+                )
+                assert created.status == 201u16
+                h = hash_test_res(h, created)
+
+                let deleted = http.call_req(http.TestReq.delete("/items/42"))
+                assert deleted.status == 204u16
+                h = hash_test_res(h, deleted)
+
+                let not_found = http.call_req(
+                    http.TestReq.get("/items/999").header("X-Tenant", "acme"),
+                )
+                assert not_found.status == 404u16
+                h = hash_test_res(h, not_found)
+
+                let searched = http.call_req(
+                    http.TestReq.get("/search?tag=fast&tag=blood&verbose=true"),
+                )
+                assert searched.status == 200u16
+                h = hash_test_res(h, searched)
+
+                last = std.u64.black_box(h)
+            }
+            last
+        }
+    }
+}

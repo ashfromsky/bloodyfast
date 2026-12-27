@@ -1,0 +1,8 @@
+Package {
+    name: "bloodyfast_benchmarks"
+    deps: [
+        Dep { name: "bloodyfast", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "html", source: .Blood }
+    ]
+}

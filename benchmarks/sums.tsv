@@ -1,0 +1,6 @@
+# bloodyfast golden benchmark checksums (name<TAB>u64 FNV-1a checksum)
+bloodyfast_bench.bench_app_crud_roundtrip	4026868327590528652
+bloodyfast_bench.bench_app_docs_routes	8748223514947969470
+bloodyfast_bench.bench_docs_redoc_and_scalar_html	13956858549200455568
+bloodyfast_bench.bench_docs_swagger_html	16640518229233128504
+bloodyfast_bench.bench_openapi_build	13954682176925934554
