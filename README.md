@@ -10,7 +10,7 @@
 
 A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSchema`, `where` refinements, and `needs`/`provide`.
 
-[Quickstart](#quickstart) · [Examples](examples/README.md) · [Parity matrix](docs/fastapi-parity.md) · [Blood](https://blood-lang.org)
+[Quickstart](#quickstart) · [Examples](#in-code) · [Parity matrix](docs/fastapi-parity.md) · [Blood](https://blood-lang.org)
 
 </div>
 
@@ -27,7 +27,33 @@ A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSche
   - `GET /redoc` — **ReDoc**
 - **Safe HTML escaping** — embedded JSON/script values escaped through `html.escape_*`.
 
-See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (structured RFC 9457 `422` validation errors, auth extractors, CORS/logging middleware).
+See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (auth extractors, CORS/logging middleware).
+
+## In code
+
+### First steps — Hello API
+
+<img src="docs/assets/code-hello-api.png" alt="BloodyFast Hello API example — Zero to OpenAPI 3.1" width="100%">
+
+Typed routes, Swagger UI (`/docs`), and ReDoc (`/redoc`) from [`examples/hello_api.blood`](examples/hello_api.blood).
+
+### Routes as contracts
+
+<img src="docs/assets/code-contracts.png" alt="BloodyFast typed contracts example — ItemFilter, ItemError, and ItemsApi" width="100%">
+
+Query structs, headers, explicit `201` statuses, and domain errors in [`benchmarks/reference_api.blood`](benchmarks/reference_api.blood).
+
+### Structured 422 validation
+
+<img src="docs/assets/code-validation.png" alt="BloodyFast 422 validation example — RFC 9457 ProblemDetails with multi-field errors" width="100%">
+
+Multi-field `Validator` and `Validation422` normalization layer in [`src/validation.blood`](src/validation.blood) and [`src/validation_layer.blood`](src/validation_layer.blood).
+
+### Zero-socket loopback tests
+
+<img src="docs/assets/code-tests.png" alt="BloodyFast zero-socket loopback test example using provide and http.call_req" width="100%">
+
+In-memory route testing via `provide` and `http.call_req` in [`benchmarks/tasks_tests.blood`](benchmarks/tasks_tests.blood).
 
 ## Quickstart
 
@@ -116,5 +142,9 @@ Once running, open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/redoc`, 
 ## Brand assets
 
 - `docs/assets/banner.png` — README hero banner (`1280×480`)
+- `docs/assets/code-hello-api.png` — Hello API showcase (`1280×560`)
+- `docs/assets/code-contracts.png` — Typed contracts showcase (`1280×560`)
+- `docs/assets/code-validation.png` — Validation 422 dual showcase (`1280×560`)
+- `docs/assets/code-tests.png` — Zero-socket loopback tests showcase (`1280×560`)
 - `docs/assets/logo.svg` — flat crimson horizontal lockup (outlined vector)
 - `docs/assets/logo-mark.svg` — standalone droplet-bolt icon mark
