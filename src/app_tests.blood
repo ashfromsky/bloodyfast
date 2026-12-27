@@ -82,6 +82,8 @@ test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes togethe
             assert docs_body.contains("\"showCommonExtensions\": true") || docs_body.contains("\"showCommonExtensions\":true")
             assert docs_body.contains("SwaggerUIBundle.presets.apis")
             assert docs_body.contains("SwaggerUIBundle.SwaggerUIStandalonePreset")
+            assert !docs_body.contains("shortcut icon")
+            assert !docs_body.contains("fastapi.tiangolo.com")
 
             let redoc_res = http.call(.Get, "/redoc")
             assert redoc_res.status == 200u16
@@ -90,6 +92,8 @@ test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes togethe
             assert redoc_body.contains("<title>Hello API - ReDoc</title>")
             assert redoc_body.contains("redoc@2/bundles/redoc.standalone.js")
             assert redoc_body.contains("<redoc spec-url=\"/openapi.json\"></redoc>")
+            assert !redoc_body.contains("shortcut icon")
+            assert !redoc_body.contains("fastapi.tiangolo.com")
 
             let wrong_method = http.call(.Post, "/docs")
             assert wrong_method.status == 405u16
@@ -188,6 +192,20 @@ test "docs: merges custom swagger_ui_parameters while preserving defaults" {
     assert body.contains("\"layout\": \"BaseLayout\"")
     assert body.contains("\"showExtensions\": true")
     assert body.contains("\"showCommonExtensions\": true")
+}
+
+test "docs: emits favicon link only when caller configures one" {
+    let swagger = swagger_ui_html(SwaggerUiConfig {
+        title: "Custom Favicon",
+        swagger_favicon_url: "https://example.com/favicon.png",
+    }).into_str()
+    assert swagger.contains("<link rel=\"shortcut icon\" href=\"https://example.com/favicon.png\">")
+
+    let redoc = redoc_html(RedocConfig {
+        title: "Custom Favicon",
+        redoc_favicon_url: "https://example.com/redoc.png",
+    }).into_str()
+    assert redoc.contains("<link rel=\"shortcut icon\" href=\"https://example.com/redoc.png\">")
 }
 
 test "docs: escapes HTML/script characters in init_oauth, parameters, title, and URLs" {

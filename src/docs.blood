@@ -13,8 +13,8 @@ pub const DEFAULT_REDOC_JS_URL: str = "https://cdn.jsdelivr.net/npm/redoc@2/bund
 /// Default CDN URL for Scalar API Reference JS bundle.
 pub const DEFAULT_SCALAR_JS_URL: str = "https://cdn.jsdelivr.net/npm/@scalar/api-reference"
 
-/// Default favicon URL used by Swagger UI and ReDoc pages.
-pub const DEFAULT_DOCS_FAVICON_URL: str = "https://fastapi.tiangolo.com/img/favicon.png"
+/// Default favicon URL used by Swagger UI and ReDoc pages (empty omits `<link rel="shortcut icon">`).
+pub const DEFAULT_DOCS_FAVICON_URL: str = ""
 
 /// Documentation UI served at `docs_url` (default `/docs`).
 @derive(Copy, Eq, Show)
