@@ -1,0 +1,64 @@
+/// Minimal FastAPI-style app in Blood (comparable to FastAPI "First Steps").
+namespace hello_api
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Message {
+    pub message: str,
+}
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct ItemResponse {
+    pub item_id: u64,
+    pub q: Option<str> = .None,
+}
+
+@derive(http.Api)
+pub service ItemsApi {
+    /// Root greeting endpoint.
+    @http.get(path: "/", public: true)
+    fn root() -> Message
+
+    /// Fetch an item by numeric ID with optional query parameter `q`.
+    @http.get(path: "/items/{item_id}", public: true)
+    @http.query_params(q)
+    fn read_item(item_id: u64, q: Option<str>) -> ItemResponse
+}
+
+pub layer ItemsApiLive: ItemsApi {
+    fn root() -> Message {
+        Message { message: "Hello World" }
+    }
+
+    fn read_item(item_id: u64, q: Option<str>) -> ItemResponse {
+        let q_owned: Option<str> = match q {
+            .Some(s) => .Some(s.clone()),
+            .None => .None,
+        }
+        ItemResponse { item_id, q: q_owned }
+    }
+}
+
+pub fn build_app() -> bloodyfast.BuiltDocs {
+    bloodyfast.FastApi {
+        title: "BloodyFast Hello API",
+        version: "0.1.0",
+        description: "FastAPI-style app serving OpenAPI 3.1, Swagger UI (/docs), and ReDoc (/redoc).",
+        docs_ui: .Swagger,
+    }
+        .include_router(ItemsApi.Http.contract())
+        .with_schema<Message>("Message")
+        .with_schema<ItemResponse>("ItemResponse")
+        .build()
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let app = build_app()
+        provide { ItemsApiLive, ItemsApi.Http.App } {
+            provide { bloodyfast.App(move app) } {
+                std.sys.Stdio.write_out("Listening on http://127.0.0.1:8000 (docs: /docs, redoc: /redoc, schema: /openapi.json)\n")?
+                http.serve(8000u16)?
+            }
+        }
+    }
+}

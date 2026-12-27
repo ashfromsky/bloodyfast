@@ -1,0 +1,23 @@
+namespace hello_api
+
+test "example: hello_api serves routes, openapi.json, /docs, and /redoc in memory" {
+    let app = build_app()
+    provide { ItemsApiLive, ItemsApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let root_res = http.call(.Get, "/")
+            assert root_res.status == 200u16
+            let root_body = match root_res.body { .Text(t) => t.clone(), _ => "" }
+            assert root_body.contains("Hello World")
+
+            let item_res = http.call(.Get, "/items/42?q=blood")
+            assert item_res.status == 200u16
+            let item_body = match item_res.body { .Text(t) => t.clone(), _ => "" }
+            assert item_body.contains("\"item_id\":42")
+            assert item_body.contains("\"q\":\"blood\"")
+
+            assert http.call(.Get, "/openapi.json").status == 200u16
+            assert http.call(.Get, "/docs").status == 200u16
+            assert http.call(.Get, "/redoc").status == 200u16
+        }
+    }
+}

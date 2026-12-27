@@ -1,0 +1,180 @@
+/// Interactive OpenAPI 3.1 documentation UI generators (Swagger UI, ReDoc, and Scalar).
+namespace bloodyfast
+
+/// Default CDN URL for Swagger UI JS bundle (matches FastAPI).
+pub const DEFAULT_SWAGGER_JS_URL: str = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"
+
+/// Default CDN URL for Swagger UI stylesheet (matches FastAPI).
+pub const DEFAULT_SWAGGER_CSS_URL: str = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css"
+
+/// Default CDN URL for ReDoc standalone JS bundle (matches FastAPI).
+pub const DEFAULT_REDOC_JS_URL: str = "https://cdn.jsdelivr.net/npm/redoc@2/bundles/redoc.standalone.js"
+
+/// Default CDN URL for Scalar API Reference JS bundle.
+pub const DEFAULT_SCALAR_JS_URL: str = "https://cdn.jsdelivr.net/npm/@scalar/api-reference"
+
+/// Default favicon URL used by Swagger UI and ReDoc pages.
+pub const DEFAULT_DOCS_FAVICON_URL: str = "https://fastapi.tiangolo.com/img/favicon.png"
+
+/// Documentation UI served at `docs_url` (default `/docs`).
+@derive(Copy, Eq, Show)
+pub enum DocsUi {
+    /// Swagger UI (FastAPI default).
+    Swagger,
+    /// Scalar API Reference.
+    Scalar,
+}
+
+/// Configuration for [[swagger_ui_html]].
+pub struct SwaggerUiConfig {
+    pub openapi_url: str = "/openapi.json",
+    pub title: str,
+    pub swagger_js_url: str = DEFAULT_SWAGGER_JS_URL,
+    pub swagger_css_url: str = DEFAULT_SWAGGER_CSS_URL,
+    pub swagger_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
+    pub init_oauth: Option<std.json.Value> = .None,
+    pub swagger_ui_parameters: Option<std.json.Value> = .None,
+}
+
+/// Configuration for [[redoc_html]].
+pub struct RedocConfig {
+    pub openapi_url: str = "/openapi.json",
+    pub title: str,
+    pub redoc_js_url: str = DEFAULT_REDOC_JS_URL,
+    pub redoc_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
+    pub with_google_fonts: bool = true,
+}
+
+/// Configuration for [[scalar_html]].
+pub struct ScalarConfig {
+    pub openapi_url: str = "/openapi.json",
+    pub title: str,
+    pub scalar_js_url: str = DEFAULT_SCALAR_JS_URL,
+}
+
+/// Serializes `value` to JSON safe for embedding inside a `<script>` block
+/// (escapes `<`, `>`, `&`, `U+2028`, and `U+2029` as `\uXXXX`).
+pub fn html_safe_json(value: std.json.Value) -> str {
+    html.escape_js_value(value)
+}
+
+/// Returns FastAPI's default Swagger UI configuration parameters as a JSON object.
+pub fn swagger_ui_default_parameters() -> std.json.Value {
+    let ob = std.json.object()
+    ob.push("dom_id", std.json.Value.Str { value: "#swagger-ui" })
+    ob.push("layout", std.json.Value.Str { value: "BaseLayout" })
+    ob.push("deepLinking", std.json.Value.Bool { value: true })
+    ob.push("showExtensions", std.json.Value.Bool { value: true })
+    ob.push("showCommonExtensions", std.json.Value.Bool { value: true })
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+/// Generates the HTML document that loads Swagger UI for `cfg.openapi_url`.
+pub fn swagger_ui_html(cfg: SwaggerUiConfig) -> html.Html {
+    let merged: std.json.Value = merge_swagger_params(cfg.swagger_ui_parameters)
+    let out: str = ""
+    out.push("<!DOCTYPE html>\n<html>\n<head>\n")
+    out.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n")
+    out.push("<link type=\"text/css\" rel=\"stylesheet\" href=\"")
+    out.push(html.escape_attr(cfg.swagger_css_url))
+    out.push("\">\n")
+    if cfg.swagger_favicon_url.len() > 0 {
+        out.push("<link rel=\"shortcut icon\" href=\"")
+        out.push(html.escape_attr(cfg.swagger_favicon_url))
+        out.push("\">\n")
+    }
+    out.push("<title>")
+    out.push(html.escape_text(cfg.title))
+    out.push("</title>\n</head>\n<body>\n<div id=\"swagger-ui\"></div>\n<script src=\"")
+    out.push(html.escape_attr(cfg.swagger_js_url))
+    out.push("\"></script>\n<script>\nconst ui = SwaggerUIBundle({\n    url: ")
+    out.push(html_safe_json(std.json.Value.Str { value: cfg.openapi_url.clone() }))
+    out.push(",\n")
+
+    if merged is .Object { keys, values } {
+        let n: u64 = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            out.push("    ")
+            out.push(html_safe_json(std.json.Value.Str { value: keys.get(i).clone() }))
+            out.push(": ")
+            out.push(html_safe_json(values.get(i).clone()))
+            out.push(",\n")
+        }
+    }
+
+    out.push("    presets: [\n        SwaggerUIBundle.presets.apis,\n        SwaggerUIBundle.SwaggerUIStandalonePreset\n    ],\n})\n")
+    if cfg.init_oauth is .Some(oauth) {
+        out.push("ui.initOAuth(")
+        out.push(html_safe_json(oauth))
+        out.push(")\n")
+    }
+    out.push("</script>\n</body>\n</html>\n")
+    html.Html.raw_trusted(move out)
+}
+
+/// Generates the HTML document that loads ReDoc for `cfg.openapi_url`.
+pub fn redoc_html(cfg: RedocConfig) -> html.Html {
+    let out: str = ""
+    out.push("<!DOCTYPE html>\n<html>\n<head>\n<title>")
+    out.push(html.escape_text(cfg.title))
+    out.push("</title>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+    if cfg.with_google_fonts {
+        out.push("<link href=\"https://fonts.googleapis.com/css?family=Montserrat:300,400,700|Roboto:300,400,700\" rel=\"stylesheet\">\n")
+    }
+    if cfg.redoc_favicon_url.len() > 0 {
+        out.push("<link rel=\"shortcut icon\" href=\"")
+        out.push(html.escape_attr(cfg.redoc_favicon_url))
+        out.push("\">\n")
+    }
+    out.push("<style>\n  body {\n    margin: 0;\n    padding: 0;\n  }\n</style>\n</head>\n<body>\n")
+    out.push("<noscript>ReDoc requires Javascript to function. Please enable it to browse the documentation.</noscript>\n")
+    out.push("<redoc spec-url=\"")
+    out.push(html.escape_attr(cfg.openapi_url))
+    out.push("\"></redoc>\n<script src=\"")
+    out.push(html.escape_attr(cfg.redoc_js_url))
+    out.push("\"></script>\n</body>\n</html>\n")
+    html.Html.raw_trusted(move out)
+}
+
+/// Generates the HTML document that loads Scalar API Reference for `cfg.openapi_url`.
+pub fn scalar_html(cfg: ScalarConfig) -> html.Html {
+    let out: str = ""
+    out.push("<!doctype html>\n<html>\n<head>\n<title>")
+    out.push(html.escape_text(cfg.title))
+    out.push("</title>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+    out.push("</head>\n<body>\n<script id=\"api-reference\" data-url=\"")
+    out.push(html.escape_attr(cfg.openapi_url))
+    out.push("\"></script>\n<script src=\"")
+    out.push(html.escape_attr(cfg.scalar_js_url))
+    out.push("\"></script>\n</body>\n</html>\n")
+    html.Html.raw_trusted(move out)
+}
+
+priv fn merge_swagger_params(overrides: Option<std.json.Value>) -> std.json.Value {
+    let base: std.json.Value = swagger_ui_default_parameters()
+    let .Some(extra) = overrides else { return base }
+    let .Object { keys: base_keys, values: base_values } = base else { return swagger_ui_default_parameters() }
+    let .Object { keys: extra_keys, values: extra_values } = extra.clone() else { return swagger_ui_default_parameters() }
+    let out = std.json.object()
+    let bn: u64 = std.num.min<u64>(base_keys.len(), base_values.len())
+    for i in 0..bn {
+        let k: str = base_keys.get(i)
+        if !obj_has_key(extra_keys, k) {
+            out.push(k, base_values.get(i).clone())
+        }
+    }
+    let en: u64 = std.num.min<u64>(extra_keys.len(), extra_values.len())
+    for i in 0..en {
+        out.push(extra_keys.get(i), extra_values.get(i).clone())
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn obj_has_key(keys: buf<str>, target: str) -> bool {
+    for i in 0..keys.len() {
+        if keys.get(i) == target {
+            return true
+        }
+    }
+    false
+}

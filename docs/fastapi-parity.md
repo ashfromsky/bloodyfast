@@ -51,9 +51,9 @@ Status legend:
 | `components.schemas` + `$ref` (incl. JSON Pointer escaping) | `tests/test_schema_ref_pydantic_v2.py`, `tests/test_duplicate_models_openapi.py` | `bloodyfast`: `SchemaRegistry` in `src/openapi.blood` | `done` |
 | Hoist nested `$defs` / recursive schemas & separate input/output schemas | `tests/test_openapi_separate_input_output_schemas.py` | `bloodyfast`: extend `SchemaRegistry` (note: `std.JsonSchema` embeds subschemas directly and rejects recursive derives) | `planned` |
 | `components.securitySchemes` + op-level `security` | `tests/test_top_level_security_scheme_in_openapi.py`, `tests/test_security_http_bearer.py` | `bloodyfast`: add security scheme descriptors to `OpenApiConfig` / `ApiDoc` | `planned` |
-| `GET /openapi.json` endpoint | `tests/test_application.py`, `tests/test_tutorial/test_conditional_openapi/` | `bloodyfast`: `http.App` wrapper serving cached OpenAPI JSON (configurable URL / disable) | `planned` |
-| `GET /docs` — Swagger UI (default) + Scalar option | `tests/test_tutorial/test_configure_swagger_ui/test_tutorial001.py`, `tests/test_swagger_ui_escape.py`, `tests/test_tutorial/test_custom_docs_ui/test_tutorial001.py` | `bloodyfast`: `http.Response.html` serving Swagger UI by default, `DocsUi.Scalar` option, safe JSON escaping | `planned` |
-| `GET /redoc` — ReDoc | `tests/test_tutorial/test_custom_docs_ui/test_tutorial002.py`, `tests/test_local_docs.py` | `bloodyfast`: `http.Response.html` serving ReDoc (configurable URL / disable) | `planned` |
+| `GET /openapi.json` endpoint | `tests/test_application.py`, `tests/test_tutorial/test_conditional_openapi/` | `bloodyfast`: `src/app.blood` (`FastApi.build` + `bloodyfast.App` layer, cached OpenAPI JSON, disableable) | `done` |
+| `GET /docs` — Swagger UI (default) + Scalar option | `tests/test_tutorial/test_configure_swagger_ui/test_tutorial001.py`, `tests/test_swagger_ui_escape.py`, `tests/test_tutorial/test_custom_docs_ui/test_tutorial001.py` | `bloodyfast`: `src/docs.blood` (`swagger_ui_html`, `scalar_html`) via `http.Response.html` + `html.escape_*` | `done` |
+| `GET /redoc` — ReDoc | `tests/test_tutorial/test_custom_docs_ui/test_tutorial002.py`, `tests/test_local_docs.py` | `bloodyfast`: `src/docs.blood` (`redoc_html`) via `http.Response.html` (configurable URL / disable) | `done` |
 | OpenAPI examples & route extensions (`x-*`) | `tests/test_openapi_examples.py`, `tests/test_openapi_route_extensions.py` | Post-MVP extension on `ApiDoc` | `deferred` |
 
 ## 4. Dependencies & Auth Extractors

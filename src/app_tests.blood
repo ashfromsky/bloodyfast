@@ -1,0 +1,211 @@
+namespace bloodyfast
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+priv struct Greeting {
+    message: str,
+}
+
+@derive(http.Api)
+priv service HelloApi {
+    /// Return a greeting message.
+    @http.get(path: "/users/{name}", public: true)
+    fn hello(name: str) -> Greeting
+}
+
+priv layer HelloApiLive: HelloApi {
+    fn hello(name: str) -> Greeting {
+        Greeting { message: "Hello ${name}" }
+    }
+}
+
+priv fn response_text(res: http.Response) -> str {
+    match res.body {
+        .Text(t) => t.clone(),
+        _ => "",
+    }
+}
+
+priv fn header_value(res: http.Response, target: str) -> Option<str> {
+    let n: u64 = res.headers.len()
+    if n == 0 || n > 0xffff_ffff { return .None }
+    let span: std.bytes.Span = try {
+        http.header_in(res.headers, std.bytes.Span { off: 0, len: n.to_u32() }, target)?
+    } catch {
+        NotFound {} => return .None,
+    }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    .Some(res.headers[off..end].clone())
+}
+
+test "app: serves openapi.json, Swagger UI /docs, /redoc, and API routes together" {
+    let app = FastApi {
+        title: "Hello API",
+        version: "0.2.0",
+        description: "FastAPI-style service on Blood",
+    }
+        .include_router(HelloApi.Http.contract())
+        .with_schema<Greeting>("Greeting")
+        .build()
+
+    provide { HelloApiLive, HelloApi.Http.App } {
+        provide { App(move app) } {
+            let api_res = http.call(.Get, "/users/john")
+            assert api_res.status == 200u16
+            let g: Greeting = std.json.decode<Greeting>(response_text(api_res))?
+            assert g.message == "Hello john"
+
+            let spec_res = http.call(.Get, "/openapi.json")
+            assert spec_res.status == 200u16
+            assert spec_res.content_type == "application/json"
+            let spec = std.json.Value.parse(response_text(spec_res))?
+            assert must_obj_get(spec, "openapi").as_str() == .Some("3.1.0")
+            assert must_obj_get(must_obj_get(spec, "info"), "title").as_str() == .Some("Hello API")
+            assert must_obj_get(must_obj_get(spec, "info"), "version").as_str() == .Some("0.2.0")
+            assert must_obj_get(must_obj_get(must_obj_get(spec, "paths"), "/users/{name}"), "get").is_object()
+            assert must_obj_get(must_obj_get(must_obj_get(spec, "components"), "schemas"), "Greeting").is_object()
+
+            let docs_res = http.call(.Get, "/docs")
+            assert docs_res.status == 200u16
+            assert docs_res.content_type == "text/html; charset=utf-8"
+            let docs_body = response_text(docs_res)
+            assert docs_body.contains("<title>Hello API - Swagger UI</title>")
+            assert docs_body.contains("swagger-ui-dist@5/swagger-ui-bundle.js")
+            assert docs_body.contains("swagger-ui-dist@5/swagger-ui.css")
+            assert docs_body.contains("url: \"/openapi.json\"")
+            assert docs_body.contains("\"dom_id\": \"#swagger-ui\"") || docs_body.contains("\"dom_id\":\"#swagger-ui\"")
+            assert docs_body.contains("\"layout\": \"BaseLayout\"") || docs_body.contains("\"layout\":\"BaseLayout\"")
+            assert docs_body.contains("\"deepLinking\": true") || docs_body.contains("\"deepLinking\":true")
+            assert docs_body.contains("\"showExtensions\": true") || docs_body.contains("\"showExtensions\":true")
+            assert docs_body.contains("\"showCommonExtensions\": true") || docs_body.contains("\"showCommonExtensions\":true")
+            assert docs_body.contains("SwaggerUIBundle.presets.apis")
+            assert docs_body.contains("SwaggerUIBundle.SwaggerUIStandalonePreset")
+
+            let redoc_res = http.call(.Get, "/redoc")
+            assert redoc_res.status == 200u16
+            assert redoc_res.content_type == "text/html; charset=utf-8"
+            let redoc_body = response_text(redoc_res)
+            assert redoc_body.contains("<title>Hello API - ReDoc</title>")
+            assert redoc_body.contains("redoc@2/bundles/redoc.standalone.js")
+            assert redoc_body.contains("<redoc spec-url=\"/openapi.json\"></redoc>")
+
+            let wrong_method = http.call(.Post, "/docs")
+            assert wrong_method.status == 405u16
+            let allow = header_value(wrong_method, "allow") ?? ""
+            assert allow.contains("GET")
+        }
+    }
+}
+
+test "app: supports Scalar UI, custom docs/openapi URLs, and custom asset URLs" {
+    let app = FastApi {
+        title: "Scalar API",
+        openapi_url: .Some("/api/schema.json"),
+        docs_url: .Some("/api/docs"),
+        redoc_url: .Some("/api/redoc"),
+        docs_ui: .Scalar,
+        scalar_js_url: "/static/scalar.js",
+        redoc_js_url: "/static/redoc.standalone.js",
+        redoc_with_google_fonts: false,
+    }.build()
+
+    provide { EmptyApp } {
+        provide { App(move app) } {
+            assert http.call(.Get, "/docs").status == 404u16
+            assert http.call(.Get, "/redoc").status == 404u16
+            assert http.call(.Get, "/openapi.json").status == 404u16
+
+            let spec_res = http.call(.Get, "/api/schema.json")
+            assert spec_res.status == 200u16
+
+            let docs_res = http.call(.Get, "/api/docs")
+            assert docs_res.status == 200u16
+            let docs_body = response_text(docs_res)
+            assert docs_body.contains("data-url=\"/api/schema.json\"")
+            assert docs_body.contains("src=\"/static/scalar.js\"")
+            assert !docs_body.contains("swagger-ui")
+
+            let redoc_res = http.call(.Get, "/api/redoc")
+            assert redoc_res.status == 200u16
+            let redoc_body = response_text(redoc_res)
+            assert redoc_body.contains("spec-url=\"/api/schema.json\"")
+            assert redoc_body.contains("src=\"/static/redoc.standalone.js\"")
+            assert !redoc_body.contains("fonts.googleapis.com")
+        }
+    }
+}
+
+test "app: disabling openapi_url disables openapi, docs, and redoc endpoints" {
+    let app = FastApi {
+        title: "Headless API",
+        openapi_url: .None,
+    }.build()
+
+    provide { EmptyApp } {
+        provide { App(move app) } {
+            assert http.call(.Get, "/openapi.json").status == 404u16
+            assert http.call(.Get, "/docs").status == 404u16
+            assert http.call(.Get, "/redoc").status == 404u16
+        }
+    }
+}
+
+test "app: disabling docs_url and redoc_url keeps openapi.json active" {
+    let app = FastApi {
+        title: "Spec Only",
+        docs_url: .None,
+        redoc_url: .None,
+    }.build()
+
+    provide { EmptyApp } {
+        provide { App(move app) } {
+            assert http.call(.Get, "/openapi.json").status == 200u16
+            assert http.call(.Get, "/docs").status == 404u16
+            assert http.call(.Get, "/redoc").status == 404u16
+        }
+    }
+}
+
+test "docs: merges custom swagger_ui_parameters while preserving defaults" {
+    let extra = std.json.object()
+    extra.push("syntaxHighlight", std.json.Value.Bool { value: false })
+    extra.push("deepLinking", std.json.Value.Bool { value: false })
+
+    let body = swagger_ui_html(SwaggerUiConfig {
+        title: "Configured UI",
+        swagger_ui_parameters: .Some(std.json.ObjectBuilder.finish(move extra)),
+    }).into_str()
+
+    assert body.contains("\"syntaxHighlight\": false")
+    assert body.contains("\"deepLinking\": false")
+    assert body.contains("\"dom_id\": \"#swagger-ui\"")
+    assert body.contains("\"layout\": \"BaseLayout\"")
+    assert body.contains("\"showExtensions\": true")
+    assert body.contains("\"showCommonExtensions\": true")
+}
+
+test "docs: escapes HTML/script characters in init_oauth, parameters, title, and URLs" {
+    let oauth = std.json.object()
+    oauth.push("appName", std.json.Value.Str { value: "Evil</script><script>alert(1)</script>" })
+    oauth.push("clientId", std.json.Value.Str { value: "my-client" })
+
+    let params = std.json.object()
+    params.push("customKey", std.json.Value.Str { value: "<img src=x onerror=alert(1)>" })
+
+    let body = swagger_ui_html(SwaggerUiConfig {
+        title: "<script>alert(2)</script>",
+        openapi_url: "/openapi.json?a=1'&b=2",
+        init_oauth: .Some(std.json.ObjectBuilder.finish(move oauth)),
+        swagger_ui_parameters: .Some(std.json.ObjectBuilder.finish(move params)),
+    }).into_str()
+
+    assert !body.contains("</script><script>")
+    assert body.contains("\\u003c/script\\u003e\\u003cscript\\u003e")
+    assert !body.contains("<img src=x onerror=alert(1)>")
+    assert body.contains("\\u003cimg src=x onerror=alert(1)\\u003e")
+    assert !body.contains("<title><script>")
+    assert body.contains("&lt;script&gt;alert(2)&lt;/script&gt;")
+    assert body.contains("ui.initOAuth(")
+    assert body.contains("\"clientId\":\"my-client\"")
+    assert body.contains("url: \"/openapi.json?a=1'\\u0026b=2\"")
+}
