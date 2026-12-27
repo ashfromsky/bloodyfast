@@ -25,11 +25,13 @@ A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSche
   - `GET /openapi.json` — pre-rendered OpenAPI `3.1.0` JSON
   - `GET /docs` — **Swagger UI** with the animated BloodyFast dark-crimson theme (default; opt out with `swagger_theme: .Default`), or **Scalar** (`docs_ui: .Scalar`)
   - `GET /redoc` — **ReDoc**
-
-<img src="docs/assets/swagger-ui.png" alt="BloodyFast Swagger UI — /docs dark crimson theme" width="100%">
 - **Safe HTML escaping** — embedded JSON/script values escaped through `html.escape_*`.
 
 See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (auth extractors, CORS/logging middleware).
+
+## Swagger UI (`/docs`)
+
+<img src="docs/assets/swagger-ui.png" alt="BloodyFast Swagger UI — /docs dark crimson theme" width="100%">
 
 ## In code
 
