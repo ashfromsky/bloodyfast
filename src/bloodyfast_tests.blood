@@ -1,0 +1,21 @@
+namespace bloodyfast
+
+@derive(http.Api)
+priv service SmokeApi {
+    @http.get(path: "/ping", public: true)
+    fn ping() -> str
+}
+
+priv layer SmokeApiLive: SmokeApi {
+    fn ping() -> str { "pong" }
+}
+
+test "smoke: Loopback round-trip against @derive(http.Api)" {
+    assert VERSION == "0.1.0"
+    provide { SmokeApiLive, SmokeApi.Http.App } {
+        provide { http.Call.Loopback } {
+            let client = SmokeApi.Http.Client { base: "http://local" }
+            assert client.ping()? == "pong"
+        }
+    }
+}

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  BLOOD_VERSION: "0.0.25"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y clang
+          fi
+          clang --version
+
+      - name: Install Blood (SHA-256 verified)
+        run: |
+          set -eu
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "$base/$archive" -o "$tmp/$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
+          (
+            cd "$tmp"
+            grep "  $archive\$" SHA256SUMS.txt > archive.sha256
+            sha256sum -c archive.sha256
+          )
+          mkdir -p "$HOME/.blood/v${BLOOD_VERSION}" "$HOME/.blood/bin"
+          tar -xzf "$tmp/$archive" -C "$HOME/.blood/v${BLOOD_VERSION}"
+          test -x "$HOME/.blood/v${BLOOD_VERSION}/blood"
+          test -s "$HOME/.blood/v${BLOOD_VERSION}/std-store/sysroot.k2"
+          ln -sfn "$HOME/.blood/v${BLOOD_VERSION}/blood" "$HOME/.blood/bin/blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check, lint, and test
+        run: ./scripts/check.sh

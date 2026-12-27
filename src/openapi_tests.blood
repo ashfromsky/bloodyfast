@@ -1,0 +1,225 @@
+namespace bloodyfast
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+priv struct Item {
+    id: u64,
+    name: str,
+    note: Option<str> = .None,
+}
+
+@derive(std.Json, std.JsonSchema)
+priv struct CreateItem {
+    name: str,
+}
+
+@derive(http.Query, std.Json, std.JsonSchema)
+priv struct ItemFilter {
+    limit: u64 = 20,
+    cursor: Option<str> = .None,
+}
+
+@derive(Copy)
+priv enum ItemErr {
+    NotFound,
+}
+
+impl http.Status for ItemErr {
+    fn status(e: Self) -> u16 {
+        match e {
+            ItemErr.NotFound => 404,
+        }
+    }
+}
+
+@derive(http.Api)
+@http.Api(prefix: "/items", description: "Manage items")
+priv service ItemsApi {
+    /// Fetch one item by ID.
+    @http.get(path: "/{id}")
+    @http.query_struct(filter)
+    @http.headers(tenant: "X-Tenant")
+    fn get(id: u64, filter: ItemFilter, tenant: str) -> Item fails { ItemErr }
+
+    /// Create a new item.
+    @http.post(path: "/", status: 201)
+    fn create(input: CreateItem) -> http.With<Item>
+
+    /// Delete an item.
+    @http.delete(path: "/{id}")
+    fn remove(id: u64) -> () fails { ItemErr }
+}
+
+priv fn must_obj_get(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? std.json.Value.Null
+}
+
+test "openapi: builds OpenAPI 3.1 document with parameters, bodies, responses, and components" {
+    let doc = ApiDoc.new(OpenApiConfig {
+        title: "Items Service",
+        version: "0.1.0",
+        description: "Test API",
+        servers: [OpenApiServer { url: "https://api.example.com", description: "Prod" }],
+    })
+        .with_contract(ItemsApi.Http.contract())
+        .with_schema<Item>("Item")
+        .with_schema<CreateItem>("CreateItem")
+        .with_schema<ItemFilter>("ItemFilter")
+
+    let raw: str = doc.to_json()
+    let parsed: std.json.Value = std.json.Value.parse(raw)?
+
+    assert must_obj_get(parsed, "openapi").as_str() == .Some("3.1.0")
+    let info = must_obj_get(parsed, "info")
+    assert must_obj_get(info, "title").as_str() == .Some("Items Service")
+    assert must_obj_get(info, "version").as_str() == .Some("0.1.0")
+    assert must_obj_get(info, "description").as_str() == .Some("Test API")
+
+    let paths = must_obj_get(parsed, "paths")
+    let item_path = must_obj_get(paths, "/items/{id}")
+    let get_op = must_obj_get(item_path, "get")
+    assert must_obj_get(get_op, "operationId").as_str() == .Some("get")
+    assert must_obj_get(get_op, "summary").as_str() == .Some("Fetch one item by ID.")
+
+    let params = must_obj_get(get_op, "parameters")
+    assert params.len() == 4
+    let p0 = params.at(0)?
+    assert must_obj_get(p0, "name").as_str() == .Some("id")
+    assert must_obj_get(p0, "in").as_str() == .Some("path")
+    assert must_obj_get(p0, "required").as_bool() == .Some(true)
+
+    let p1 = params.at(1)?
+    assert must_obj_get(p1, "name").as_str() == .Some("limit")
+    assert must_obj_get(p1, "in").as_str() == .Some("query")
+    assert must_obj_get(p1, "required").as_bool() == .Some(false)
+
+    let p2 = params.at(2)?
+    assert must_obj_get(p2, "name").as_str() == .Some("cursor")
+    assert must_obj_get(p2, "in").as_str() == .Some("query")
+
+    let p3 = params.at(3)?
+    assert must_obj_get(p3, "name").as_str() == .Some("X-Tenant")
+    assert must_obj_get(p3, "in").as_str() == .Some("header")
+    assert must_obj_get(p3, "required").as_bool() == .Some(true)
+
+    let get_200 = must_obj_get(must_obj_get(get_op, "responses"), "200")
+    let get_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(get_200, "content"), "application/json"), "schema"),
+        "$$ref",
+    )
+    assert get_ref.as_str() == .Some("#/components/schemas/Item")
+
+    let get_422 = must_obj_get(must_obj_get(get_op, "responses"), "422")
+    let prob_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(get_422, "content"), "application/problem+json"), "schema"),
+        "$$ref",
+    )
+    assert prob_ref.as_str() == .Some("#/components/schemas/ProblemDetails")
+    assert must_obj_get(must_obj_get(get_op, "responses"), "default").is_object()
+
+    let post_op = must_obj_get(must_obj_get(paths, "/items"), "post")
+    let req_body = must_obj_get(post_op, "requestBody")
+    assert must_obj_get(req_body, "required").as_bool() == .Some(true)
+    let body_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(req_body, "content"), "application/json"), "schema"),
+        "$$ref",
+    )
+    assert body_ref.as_str() == .Some("#/components/schemas/CreateItem")
+    let post_201 = must_obj_get(must_obj_get(post_op, "responses"), "201")
+    assert must_obj_get(post_201, "description").as_str() == .Some("Created")
+    let post_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(post_201, "content"), "application/json"), "schema"),
+        "$$ref",
+    )
+    assert post_ref.as_str() == .Some("#/components/schemas/Item")
+
+    let del_op = must_obj_get(item_path, "delete")
+    let del_200 = must_obj_get(must_obj_get(del_op, "responses"), "200")
+    assert must_obj_get(del_200, "content").is_null()
+
+    let schemas = must_obj_get(must_obj_get(parsed, "components"), "schemas")
+    assert must_obj_get(schemas, "Item").is_object()
+    assert must_obj_get(schemas, "CreateItem").is_object()
+    assert must_obj_get(schemas, "ItemFilter").is_object()
+    assert must_obj_get(schemas, "ProblemDetails").is_object()
+}
+
+test "openapi: SchemaRegistry replaces existing entries and supports custom schemas" {
+    let reg = SchemaRegistry.new()
+        .with<CreateItem>("CreateItem")
+    assert reg.len() == 1
+    assert reg.has("CreateItem")
+    assert !reg.has("Missing")
+
+    let custom_obj = std.json.object()
+    custom_obj.push("type", std.json.Value.Str { value: "integer" })
+    custom_obj.push("minimum", std.json.Value.from_i64(1))
+    custom_obj.push("maximum", std.json.Value.from_i64(100))
+    reg.register_schema("PageSize", std.json.ObjectBuilder.finish(move custom_obj))
+    assert reg.len() == 2
+
+    let found = reg.lookup("PageSize")
+    assert found is .Some(v) && must_obj_get(v, "maximum").as_i64() == .Some(100)
+
+    let replacement = std.json.object()
+    replacement.push("type", std.json.Value.Str { value: "string" })
+    reg.register_schema("CreateItem", std.json.ObjectBuilder.finish(move replacement))
+    assert reg.len() == 2
+    assert reg.lookup("CreateItem") is .Some(v2) && must_obj_get(v2, "type").as_str() == .Some("string")
+}
+
+@derive(http.Api)
+priv service RichTypesApi {
+    @http.get(path: "/search")
+    @http.query_params(tags: "tag", verbose: "verbose")
+    fn search(tags: Vec<str>, verbose: Option<bool>) -> std.Map<str, u64>
+
+    @http.post(path: "/upload")
+    @http.raw_body(data)
+    fn upload(data: Vec<u8>) -> str
+}
+
+test "openapi: resolves containers, raw body, text response, and escapes JSON Pointer names" {
+    let doc = ApiDoc.new(OpenApiConfig {
+        title: "Rich",
+        include_problem_response: false,
+    })
+        .with_contract(RichTypesApi.Http.contract())
+        .with_raw_schema("pkg/Model~1", std.json.Value.Object {
+            keys: std.buf.new<str>(),
+            values: std.buf.new<std.json.Value>(),
+        })
+
+    let parsed = std.json.Value.parse(doc.to_json())?
+    let paths = must_obj_get(parsed, "paths")
+
+    let search_op = must_obj_get(must_obj_get(paths, "/search"), "get")
+    let search_params = must_obj_get(search_op, "parameters")
+    assert search_params.len() == 2
+    let tags_schema = must_obj_get(search_params.at(0)?, "schema")
+    assert must_obj_get(tags_schema, "type").as_str() == .Some("array")
+    assert must_obj_get(must_obj_get(tags_schema, "items"), "type").as_str() == .Some("string")
+    let verbose_schema = must_obj_get(search_params.at(1)?, "schema")
+    assert must_obj_get(verbose_schema, "type").as_str() == .Some("boolean")
+    assert must_obj_get(must_obj_get(search_op, "responses"), "422").is_null()
+
+    let map_schema = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(must_obj_get(search_op, "responses"), "200"), "content"), "application/json"),
+        "schema",
+    )
+    assert must_obj_get(map_schema, "type").as_str() == .Some("object")
+    assert must_obj_get(must_obj_get(map_schema, "additionalProperties"), "type").as_str() == .Some("integer")
+
+    let upload_op = must_obj_get(must_obj_get(paths, "/upload"), "post")
+    let bin_schema = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(upload_op, "requestBody"), "content"), "application/octet-stream"),
+        "schema",
+    )
+    assert must_obj_get(bin_schema, "format").as_str() == .Some("binary")
+    let text_schema = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(must_obj_get(upload_op, "responses"), "200"), "content"), "text/plain; charset=utf-8"),
+        "schema",
+    )
+    assert must_obj_get(text_schema, "type").as_str() == .Some("string")
+
+    assert must_obj_get(must_obj_get(must_obj_get(parsed, "components"), "schemas"), "pkg/Model~1").is_object()
+}

@@ -1,0 +1,5 @@
+/// Lightweight FastAPI-like layer on top of `pkg/http`.
+namespace bloodyfast
+
+/// Library version string.
+pub const VERSION: str = "0.1.0"
