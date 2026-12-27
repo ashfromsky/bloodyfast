@@ -113,7 +113,7 @@ test "openapi: builds OpenAPI 3.1 document with parameters, bodies, responses, a
         must_obj_get(must_obj_get(must_obj_get(get_422, "content"), "application/problem+json"), "schema"),
         "$$ref",
     )
-    assert prob_ref.as_str() == .Some("#/components/schemas/ProblemDetails")
+    assert prob_ref.as_str() == .Some("#/components/schemas/ValidationProblem")
     assert must_obj_get(must_obj_get(get_op, "responses"), "default").is_object()
 
     let post_op = must_obj_get(must_obj_get(paths, "/items"), "post")
@@ -141,6 +141,21 @@ test "openapi: builds OpenAPI 3.1 document with parameters, bodies, responses, a
     assert must_obj_get(schemas, "CreateItem").is_object()
     assert must_obj_get(schemas, "ItemFilter").is_object()
     assert must_obj_get(schemas, "ProblemDetails").is_object()
+    assert must_obj_get(schemas, "ValidationError").is_object()
+    let vp_schema = must_obj_get(schemas, "ValidationProblem")
+    assert vp_schema.is_object()
+    let vp_err_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(vp_schema, "properties"), "errors"), "items"),
+        "$$ref",
+    )
+    assert vp_err_ref.as_str() == .Some("#/components/schemas/ValidationError")
+
+    let post_422 = must_obj_get(must_obj_get(post_op, "responses"), "422")
+    let post_422_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(post_422, "content"), "application/problem+json"), "schema"),
+        "$$ref",
+    )
+    assert post_422_ref.as_str() == .Some("#/components/schemas/ValidationProblem")
 }
 
 test "openapi: SchemaRegistry replaces existing entries and supports custom schemas" {
