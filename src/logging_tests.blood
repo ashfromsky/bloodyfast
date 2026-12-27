@@ -1,0 +1,169 @@
+namespace bloodyfast
+
+priv const LOG_OK_ID: u32 = 1u32
+priv const LOG_FAIL_ID: u32 = 2u32
+
+@derive(Eq, Show)
+priv struct CapturedLog {
+    level: std.log.Level,
+    target: str,
+    msg: str,
+    method: str,
+    path: str,
+    status: u64,
+    duration_ns: u64,
+}
+
+priv struct LogStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<Vec<CapturedLog>>>,
+}
+
+priv fn LogStore.new() -> LogStore {
+    LogStore { inner: std.sync.Shared.new_mutex<Vec<CapturedLog>>([]) }
+}
+
+priv fn LogStore.snapshot(store: LogStore) -> Vec<CapturedLog> {
+    std.sync.Shared.with_mutex<Vec<CapturedLog>, Vec<CapturedLog>>(
+        store.inner,
+        |mut entries: Vec<CapturedLog>| -> Vec<CapturedLog> {
+            let out: Vec<CapturedLog> = Vec.with_capacity(entries.len())
+            for e in entries {
+                out.push(e.clone())
+            }
+            out
+        },
+    )
+}
+
+priv fn LogStore.close(move store: LogStore) {
+    let LogStore { inner } = move store
+    std.sync.Shared.release_mutex<Vec<CapturedLog>>(move inner)
+}
+
+priv layer CaptureLog(store: LogStore): std.Log {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+
+    fn emit(
+        level: std.log.Level,
+        target: str,
+        _ctx: Option<std.log.SpanContext>,
+        msg: str,
+        fields: [std.log.Field],
+    ) {
+        let method: str = ""
+        let path: str = ""
+        let status: u64 = 0u64
+        let duration_ns: u64 = 0u64
+        for f in fields {
+            match f {
+                .Str(k, v) if k == "method" => { method = v.to_owned() },
+                .Str(k, v) if k == "path" => { path = v.to_owned() },
+                .Uint(k, v) if k == "status" => { status = v },
+                .Uint(k, v) if k == "duration_ns" => { duration_ns = v },
+                _ => {},
+            }
+        }
+        let rec = CapturedLog {
+            level,
+            target: target.clone(),
+            msg: msg.clone(),
+            method,
+            path,
+            status,
+            duration_ns,
+        }
+        std.sync.Shared.with_mutex<Vec<CapturedLog>, ()>(
+            store.inner,
+            |mut entries: Vec<CapturedLog>| -> () {
+                entries.push(move rec)
+            },
+        )
+    }
+
+    fn begin_span(
+        _level: std.log.Level,
+        _target: str,
+        _parent: Option<std.log.SpanContext>,
+        _name: str,
+        _fields: [std.log.Field],
+    ) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+priv layer LogTestApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items/{id}", LOG_OK_ID)?
+        b.add(.Get, "/boom", LOG_FAIL_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == LOG_OK_ID {
+            return http.Response.ok("ok")
+        }
+        if req.route_id() == LOG_FAIL_ID {
+            return http.Response.text(500u16, "boom")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+test "logging: records method, path, status, and clock duration for 200 and 404" {
+    let store = LogStore.new()
+    defer store.close()
+    provide { std.sys.Clock.Test, CaptureLog(store), LogTestApp, RequestLog } {
+        std.sys.Clock.Test.set_step(std.time.Duration { ns: 25_000_000 })
+
+        let ok = http.call_req(
+            http.TestReq.get("/items/42?token=supersecret")
+                .header("Authorization", "Bearer top-secret"),
+        )
+        assert ok.status == 200u16
+
+        let missing = http.call_req(http.TestReq.get("/missing"))
+        assert missing.status == 404u16
+
+        let boom = http.call_req(http.TestReq.get("/boom"))
+        assert boom.status == 500u16
+    }
+
+    let entries = store.snapshot()
+    assert entries.len() == 3u64
+
+    assert entries[0] == CapturedLog {
+        level: .Info,
+        target: "bloodyfast.http",
+        msg: "http_request",
+        method: "GET",
+        path: "/items/42",
+        status: 200u64,
+        duration_ns: 25_000_000u64,
+    }
+    assert !entries[0].path.contains("supersecret")
+    assert !entries[0].msg.contains("top-secret")
+
+    assert entries[1] == CapturedLog {
+        level: .Warn,
+        target: "bloodyfast.http",
+        msg: "http_request",
+        method: "GET",
+        path: "/missing",
+        status: 404u64,
+        duration_ns: 25_000_000u64,
+    }
+
+    assert entries[2] == CapturedLog {
+        level: .Error,
+        target: "bloodyfast.http",
+        msg: "http_request",
+        method: "GET",
+        path: "/boom",
+        status: 500u64,
+        duration_ns: 25_000_000u64,
+    }
+}
