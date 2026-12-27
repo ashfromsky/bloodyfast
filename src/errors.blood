@@ -1,0 +1,57 @@
+/// RFC 9457 (`application/problem+json`) error normalization (`http.App`) middleware layer.
+namespace bloodyfast
+
+priv fn is_media_type(ct: str, expected: str) -> bool {
+    let bytes: [u8] = ct
+    let n: u64 = bytes.len()
+    let m: u64 = expected.len()
+    if n < m || !std.bytes.eq_ignore_ascii_case(bytes, 0u64, m, expected) {
+        return false
+    }
+    n == m || bytes[m] == ';' || bytes[m] == ' ' || bytes[m] == '\t'
+}
+
+priv fn trim_trailing_crlf(text: str) -> str {
+    let bytes: [u8] = text
+    let end: u64 = bytes.len()
+    while end > 0u64 && (bytes[end - 1u64] == '\r' || bytes[end - 1u64] == '\n') {
+        end -= 1u64
+    }
+    text[0..end].clone()
+}
+
+priv fn normalize_error_response(move res: http.Response, policy: http.ProblemPolicy) -> http.Response {
+    if res.status < 400u16
+        || is_media_type(res.content_type, http.PROBLEM_MEDIA_TYPE)
+        || is_media_type(res.content_type, "application/json")
+    {
+        return res
+    }
+    let http.Response { status, content_type: _, headers, body } = move res
+    let details: http.ProblemDetails = http.ProblemDetails.from_status(status)
+    let detail: str = match body {
+        .Text(text) => trim_trailing_crlf(text),
+        _ => "",
+    }
+    if detail.len() > 0u64 && detail != details.title {
+        details.detail = move detail
+    }
+    let out: http.Response = policy.apply(move details)
+    out.headers = move headers
+    out
+}
+
+/// Wraps an `http.App`, rewriting non-JSON error responses (`status >= 400`) into RFC 9457
+/// `application/problem+json` via `http.ProblemDetails` and `policy` while preserving headers
+/// such as `Allow` on `405`. Existing `2xx`/`3xx`, `application/problem+json`, and
+/// `application/json` responses pass through unchanged.
+pub layer ErrorFormat(policy: http.ProblemPolicy): http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let res: http.Response = http.App.handle(mut req)
+        normalize_error_response(move res, policy)
+    }
+}

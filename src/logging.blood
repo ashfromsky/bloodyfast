@@ -1,0 +1,39 @@
+/// Structured request logging (`http.App`) middleware layer over `std.sys.Clock` and `std.Log`.
+namespace bloodyfast
+
+priv const REQUEST_LOG_TARGET: str = "bloodyfast.http"
+
+/// Wraps an `http.App`, emitting a structured `std.Log` event with method, path, status, and
+/// monotonic duration in nanoseconds. Query strings and request headers (such as `Authorization`)
+/// are intentionally omitted so secrets are never logged.
+pub layer RequestLog: http.App needs { http.App, std.sys.Clock, std.Log } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let start_ns: u64 = std.sys.Clock.now()
+        let res: http.Response = http.App.handle(mut req)
+        let end_ns: u64 = std.sys.Clock.now()
+        let duration_ns: u64 = std.u64.saturating_sub(end_ns, start_ns)
+        let level: std.log.Level = if res.status >= 500u16 {
+            .Error
+        } else if res.status >= 400u16 {
+            .Warn
+        } else {
+            .Info
+        }
+        if std.Log.enabled(level, REQUEST_LOG_TARGET) {
+            let method: str = http.method_name(req.method())
+            let path: str = std.bytes.to_str(req.path()) ?? "<invalid-utf8>"
+            let fields: [std.log.Field; 4] = [
+                std.log.Field.Str("method", method[..]),
+                std.log.Field.Str("path", path[..]),
+                std.log.Field.Uint("status", res.status.to_u64()),
+                std.log.Field.Uint("duration_ns", duration_ns),
+            ]
+            std.Log.emit(level, REQUEST_LOG_TARGET, .None, "http_request", fields)
+        }
+        res
+    }
+}

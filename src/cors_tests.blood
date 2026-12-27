@@ -1,0 +1,124 @@
+namespace bloodyfast
+
+priv const CORS_OK_ID: u32 = 1u32
+priv const CORS_FAIL_ID: u32 = 2u32
+
+priv layer CorsTestApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items", CORS_OK_ID)?
+        b.add(.Get, "/boom", CORS_FAIL_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == CORS_OK_ID {
+            return http.Response.ok("ok")
+        }
+        if req.route_id() == CORS_FAIL_ID {
+            return http.Response.text(500u16, "internal error")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+priv fn test_cors_config() -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: ["https://app.example.com"],
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Authorization, Content-Type",
+        allow_credentials: true,
+        max_age_secs: .Some(600u64),
+    }
+}
+
+test "cors: OPTIONS preflight returns 204 with allow headers for permitted origin" {
+    let cfg = test_cors_config()
+    provide { CorsTestApp, Cors(cfg) } {
+        let res = http.call_req(
+            http.TestReq.options("/items")
+                .header("Origin", "https://app.example.com")
+                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Headers", "Authorization"),
+        )
+        assert res.status == 204u16
+        assert res.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert res.header("access-control-allow-methods") == .Some("GET, POST, OPTIONS")
+        assert res.header("access-control-allow-headers") == .Some("Authorization, Content-Type")
+        assert res.header("access-control-allow-credentials") == .Some("true")
+        assert res.header("access-control-max-age") == .Some("600")
+        assert res.header("vary") == .Some("Origin")
+    }
+}
+
+test "cors: OPTIONS preflight rejects disallowed origin without allow headers" {
+    let cfg = test_cors_config()
+    provide { CorsTestApp, Cors(cfg) } {
+        let res = http.call_req(
+            http.TestReq.options("/items")
+                .header("Origin", "https://evil.example.com")
+                .header("Access-Control-Request-Method", "GET"),
+        )
+        assert res.status == 204u16
+        assert !res.has_header("access-control-allow-origin")
+        assert !res.has_header("access-control-allow-methods")
+        assert !res.has_header("access-control-allow-headers")
+        assert !res.has_header("access-control-allow-credentials")
+        assert res.header("vary") == .Some("Origin")
+    }
+}
+
+test "cors: allowed vs disallowed origin and Vary header on GET" {
+    let cfg = test_cors_config()
+    provide { CorsTestApp, Cors(cfg) } {
+        let ok = http.call_req(http.TestReq.get("/items").header("Origin", "https://app.example.com"))
+        assert ok.status == 200u16
+        assert ok.body_text()? == "ok"
+        assert ok.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert ok.header("access-control-allow-credentials") == .Some("true")
+        assert ok.header("vary") == .Some("Origin")
+
+        let denied = http.call_req(http.TestReq.get("/items").header("Origin", "https://evil.example.com"))
+        assert denied.status == 200u16
+        assert !denied.has_header("access-control-allow-origin")
+        assert !denied.has_header("access-control-allow-credentials")
+        assert denied.header("vary") == .Some("Origin")
+
+        let same_origin = http.call_req(http.TestReq.get("/items"))
+        assert same_origin.status == 200u16
+        assert !same_origin.has_header("access-control-allow-origin")
+        assert same_origin.header("vary") == .Some("Origin")
+    }
+}
+
+test "cors: attaches CORS headers on 4xx and 5xx responses" {
+    let cfg = test_cors_config()
+    provide { CorsTestApp, Cors(cfg) } {
+        let missing = http.call_req(http.TestReq.get("/missing").header("Origin", "https://app.example.com"))
+        assert missing.status == 404u16
+        assert missing.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert missing.header("vary") == .Some("Origin")
+
+        let wrong_method = http.call_req(http.TestReq.post("/items").header("Origin", "https://app.example.com"))
+        assert wrong_method.status == 405u16
+        assert wrong_method.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert wrong_method.header("vary") == .Some("Origin")
+
+        let boom = http.call_req(http.TestReq.get("/boom").header("Origin", "https://app.example.com"))
+        assert boom.status == 500u16
+        assert boom.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert boom.header("vary") == .Some("Origin")
+    }
+}
+
+test "cors: wildcard origin omits Vary Origin and allows uncredentialed requests" {
+    let cfg = http.CorsConfig { allow_origins: ["*"] }
+    provide { CorsTestApp, Cors(cfg) } {
+        let res = http.call_req(http.TestReq.get("/items").header("Origin", "https://any.example.com"))
+        assert res.status == 200u16
+        assert res.header("access-control-allow-origin") == .Some("*")
+        assert !res.has_header("access-control-allow-credentials")
+        assert !res.has_header("vary")
+    }
+}
