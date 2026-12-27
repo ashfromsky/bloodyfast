@@ -1,0 +1,18 @@
+/// Cross-Origin Resource Sharing (`http.App`) middleware layer over `http.CorsConfig`.
+namespace bloodyfast
+
+/// Wraps an `http.App` with CORS preflight handling and response headers using `pkg/http`.
+pub layer Cors(cfg: http.CorsConfig): http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.cors_preflight(cfg) is .Some(res) {
+            return res
+        }
+        let res: http.Response = http.App.handle(mut req)
+        req.apply_cors(mut res, cfg)
+        res
+    }
+}
