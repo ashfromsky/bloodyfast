@@ -1,0 +1,57 @@
+/// Low-level JSON Schema, JSON Pointer, and RFC 9457 helpers for OpenAPI 3.1 emission.
+namespace bloodyfast
+
+priv fn json_str(s: str) -> std.json.Value {
+    .Str { value: s.clone() }
+}
+
+priv fn json_empty_obj() -> std.json.Value {
+    .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+}
+
+priv fn json_typed(ty: str) -> std.json.Value {
+    let ob = std.json.object()
+    ob.push("type", json_str(ty))
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+priv fn json_int_range(min_val: i64, max_val: i64) -> std.json.Value {
+    let ob = std.json.object()
+    ob.push("type", json_str("integer"))
+    ob.push("minimum", std.json.Value.from_i64(min_val))
+    ob.push("maximum", std.json.Value.from_i64(max_val))
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+priv fn json_binary() -> std.json.Value {
+    let ob = std.json.object()
+    ob.push("type", json_str("string"))
+    ob.push("format", json_str("binary"))
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+priv fn escape_json_pointer(raw: str) -> str {
+    let step1: str = raw.replace("~", "~0")
+    step1.replace("/", "~1")
+}
+
+priv fn schema_ref(name: str) -> std.json.Value {
+    let ob = std.json.object()
+    ob.push("$$ref", json_str("#/components/schemas/${escape_json_pointer(name)}"))
+    std.json.ObjectBuilder.finish(move ob)
+}
+
+priv fn problem_details_schema() -> std.json.Value {
+    let props = std.json.object()
+    props.push("type", json_typed("string"))
+    props.push("title", json_typed("string"))
+    props.push("status", json_int_range(100, 599))
+    props.push("detail", json_typed("string"))
+    props.push("instance", json_typed("string"))
+
+    let ob = std.json.object()
+    ob.push("type", json_str("object"))
+    ob.push("description", json_str("RFC 9457 Problem Details"))
+    ob.push("properties", std.json.ObjectBuilder.finish(move props))
+    std.json.ObjectBuilder.finish(move ob)
+}

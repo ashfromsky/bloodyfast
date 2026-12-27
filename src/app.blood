@@ -8,25 +8,9 @@ priv const ROUTE_REDOC_ID: u32 = std.u32.MAX - 3u32
 /// FastAPI-style application descriptor combining OpenAPI metadata, docs UI settings,
 /// registered `@derive(http.Api)` contracts, and component schemas.
 pub struct FastApi {
-    pub title: str = "BloodyFast",
-    pub version: str = "0.1.0",
-    pub description: str = "",
-    pub servers: Vec<OpenApiServer> = [],
-    pub tags: Vec<OpenApiTag> = [],
+    pub openapi: OpenApiConfig = OpenApiConfig { title: "BloodyFast", version: "0.1.0" },
     pub openapi_url: Option<str> = .Some("/openapi.json"),
-    pub docs_url: Option<str> = .Some("/docs"),
-    pub redoc_url: Option<str> = .Some("/redoc"),
-    pub docs_ui: DocsUi = .Swagger,
-    pub swagger_ui_parameters: Option<std.json.Value> = .None,
-    pub swagger_ui_init_oauth: Option<std.json.Value> = .None,
-    pub swagger_js_url: str = DEFAULT_SWAGGER_JS_URL,
-    pub swagger_css_url: str = DEFAULT_SWAGGER_CSS_URL,
-    pub swagger_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
-    pub redoc_js_url: str = DEFAULT_REDOC_JS_URL,
-    pub redoc_favicon_url: str = DEFAULT_DOCS_FAVICON_URL,
-    pub redoc_with_google_fonts: bool = true,
-    pub scalar_js_url: str = DEFAULT_SCALAR_JS_URL,
-    pub include_problem_response: bool = true,
+    pub docs: DocsConfig = DocsConfig {},
     pub contracts: Vec<http.ApiContract> = [],
     pub registry: SchemaRegistry = SchemaRegistry.new(),
 }
@@ -61,29 +45,15 @@ pub fn FastApi.with_raw_schema(move app: FastApi, name: str, move schema: std.js
 
 /// Projects `app` onto an [[ApiDoc]] builder.
 pub fn FastApi.openapi_doc(app: FastApi) -> ApiDoc {
-    let servers: Vec<OpenApiServer> = []
-    for s in app.servers {
-        servers.push(s.clone())
-    }
-    let tags: Vec<OpenApiTag> = []
-    for t in app.tags {
-        tags.push(t.clone())
-    }
-    let doc = ApiDoc.new(OpenApiConfig {
-        title: app.title.clone(),
-        version: app.version.clone(),
-        description: app.description.clone(),
-        servers,
-        tags,
-        include_problem_response: app.include_problem_response,
-    })
+    let contracts: Vec<http.ApiContract> = []
     for c in app.contracts {
-        doc = doc.with_contract(c.clone())
+        contracts.push(c.clone())
     }
-    for i in 0..app.registry.names.len() {
-        doc = doc.with_raw_schema(app.registry.names[i], app.registry.schemas[i].clone())
+    ApiDoc {
+        config: app.openapi.clone(),
+        contracts,
+        registry: app.registry.clone(),
     }
-    doc
 }
 
 /// Renders `app`'s OpenAPI `3.1.0` JSON document.
@@ -91,27 +61,26 @@ pub fn FastApi.openapi(app: FastApi) -> str {
     app.openapi_doc().to_json()
 }
 
-/// Renders the configured `docs_url` page (Swagger UI by default, or Scalar).
+/// Renders the configured `docs.docs_url` page (Swagger UI by default, or Scalar).
 pub fn FastApi.render_docs_html(app: FastApi) -> html.Html {
     let spec_url: str = match app.openapi_url {
         .Some(u) => u.clone(),
         .None => "/openapi.json",
     }
-    let page_title: str = "${app.title} - Swagger UI"
-    match app.docs_ui {
+    match app.docs.docs_ui {
         .Swagger => swagger_ui_html(SwaggerUiConfig {
             openapi_url: spec_url,
-            title: page_title,
-            swagger_js_url: app.swagger_js_url.clone(),
-            swagger_css_url: app.swagger_css_url.clone(),
-            swagger_favicon_url: app.swagger_favicon_url.clone(),
-            init_oauth: clone_opt_json(app.swagger_ui_init_oauth),
-            swagger_ui_parameters: clone_opt_json(app.swagger_ui_parameters),
+            title: "${app.openapi.title} - Swagger UI",
+            swagger_js_url: app.docs.swagger_js_url.clone(),
+            swagger_css_url: app.docs.swagger_css_url.clone(),
+            swagger_favicon_url: app.docs.swagger_favicon_url.clone(),
+            init_oauth: clone_opt_json(app.docs.swagger_ui_init_oauth),
+            swagger_ui_parameters: clone_opt_json(app.docs.swagger_ui_parameters),
         }),
         .Scalar => scalar_html(ScalarConfig {
             openapi_url: spec_url,
-            title: "${app.title} - API Reference",
-            scalar_js_url: app.scalar_js_url.clone(),
+            title: "${app.openapi.title} - API Reference",
+            scalar_js_url: app.docs.scalar_js_url.clone(),
         }),
     }
 }
@@ -124,18 +93,18 @@ pub fn FastApi.render_redoc_html(app: FastApi) -> html.Html {
     }
     redoc_html(RedocConfig {
         openapi_url: spec_url,
-        title: "${app.title} - ReDoc",
-        redoc_js_url: app.redoc_js_url.clone(),
-        redoc_favicon_url: app.redoc_favicon_url.clone(),
-        with_google_fonts: app.redoc_with_google_fonts,
+        title: "${app.openapi.title} - ReDoc",
+        redoc_js_url: app.docs.redoc_js_url.clone(),
+        redoc_favicon_url: app.docs.redoc_favicon_url.clone(),
+        with_google_fonts: app.docs.redoc_with_google_fonts,
     })
 }
 
 /// Pre-renders OpenAPI JSON and docs HTML once for zero-allocation-per-render serving in [[App]].
 pub fn FastApi.build(app: FastApi) -> BuiltDocs {
     let openapi_url: Option<str> = non_empty_opt(app.openapi_url)
-    let docs_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs_url) } else { .None }
-    let redoc_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.redoc_url) } else { .None }
+    let docs_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.docs_url) } else { .None }
+    let redoc_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.redoc_url) } else { .None }
     let openapi_json: str = if openapi_url is .Some(_) { app.openapi() } else { "" }
     let docs_html_str: str = if docs_url is .Some(_) { app.render_docs_html().into_str() } else { "" }
     let redoc_html_str: str = if redoc_url is .Some(_) { app.render_redoc_html().into_str() } else { "" }

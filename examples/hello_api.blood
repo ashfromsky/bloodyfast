@@ -40,10 +40,12 @@ pub layer ItemsApiLive: ItemsApi {
 
 pub fn build_app() -> bloodyfast.BuiltDocs {
     bloodyfast.FastApi {
-        title: "BloodyFast Hello API",
-        version: "0.1.0",
-        description: "FastAPI-style app serving OpenAPI 3.1, Swagger UI (/docs), and ReDoc (/redoc).",
-        docs_ui: .Swagger,
+        openapi: bloodyfast.OpenApiConfig {
+            title: "BloodyFast Hello API",
+            version: "0.1.0",
+            description: "FastAPI-style app serving OpenAPI 3.1, Swagger UI (/docs), and ReDoc (/redoc).",
+        },
+        docs: bloodyfast.DocsConfig { docs_ui: .Swagger },
     }
         .include_router(ItemsApi.Http.contract())
         .with_schema<Message>("Message")
