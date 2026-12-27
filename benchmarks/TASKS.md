@@ -11,6 +11,7 @@ Acceptance tasks track expected `bloodyfast` behavior across every implemented a
 | T03 | Docs endpoints & HTTP semantics | `GET /openapi.json`, `GET /docs`, `GET /redoc`, `POST /docs` -> `405`, unknown route -> `404` | `bench_app_docs_routes` |
 | T04 | Alternate docs UI & XSS escaping | Scalar HTML, `init_oauth`/`title`/`openapi_url` escaping in Swagger UI | `bench_docs_swagger_html`, `bench_docs_redoc_and_scalar_html` |
 | T05 | Deterministic benchmark oracle | Repeated OpenAPI builds emit identical JSON and non-zero FNV-1a digest | `bench_openapi_build` |
+| T06 | Structured `422` validation errors | RFC 9457 `ProblemDetails` with per-field `errors[]` (`loc`, `msg`, `type`) on invalid body/params + `Validation422` layer + OpenAPI `422` `ValidationProblem` `$ref` | `bench_validation_422` |
 
 ## Backlog (Add Test Task + Benchmark When Implementing Feature)
 
@@ -18,7 +19,6 @@ Aligned with [docs/fastapi-parity.md](../docs/fastapi-parity.md):
 
 | ID | Feature | Required Acceptance Criteria |
 | --- | --- | --- |
-| T06 | Structured `422` validation errors | RFC 9457 `ProblemDetails` with per-field `errors[]` (`loc`, `msg`, `type`) on invalid body/params + OpenAPI `422` schema updated |
 | T07 | Error normalization & `5xx` redaction | `http.ProblemPolicy.Redact` default on `5xx`, consistent `application/problem+json`, no leaked internals |
 | T08 | CORS middleware layer | Preflight `OPTIONS`, explicit allowed origins, credentials, `Vary: Origin`, usable standalone and via `FastApi` |
 | T09 | Request logging / request-id layer | Preserves/sets request ID and duration without logging `Authorization`/secret headers |

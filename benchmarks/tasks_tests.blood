@@ -69,6 +69,8 @@ test "task 02: OpenAPI 3.1 schema exposes multi-router paths, servers, tags, and
     assert obj_get(schemas, "CreateItem").is_object()
     assert obj_get(schemas, "ItemFilter").is_object()
     assert obj_get(schemas, "ProblemDetails").is_object()
+    assert obj_get(schemas, "ValidationError").is_object()
+    assert obj_get(schemas, "ValidationProblem").is_object()
 }
 
 test "task 03: docs endpoints serve Swagger UI, ReDoc, and enforce 404/405 semantics" {
@@ -130,4 +132,37 @@ test "task 05: benchmark checksums remain non-zero and deterministic on repeated
     assert json_a == json_b
     assert fnv_str(FNV_OFFSET, json_a) != 0u64
     assert fnv_str(FNV_OFFSET, json_a) == fnv_str(FNV_OFFSET, json_b)
+}
+
+test "task 06: Validation422 normalizes param/body errors and Validator emits multi-field 422" {
+    let v = bloodyfast.Validator.new()
+    v.non_empty(["body", "name"], "")
+    v.gt(["body", "price"], -1.0f64, 0.0f64)
+    let prob = v.finish().err()
+    assert prob is .Some(p) && p.problem.status == .Some(422u16) && p.errors.len() == 2u64
+
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App } {
+        provide { bloodyfast.Validation422 } {
+            provide { bloodyfast.App(move app) } {
+                let missing_h = http.call_req(http.TestReq.get("/items/42?limit=10"))
+                assert missing_h.status == 422u16
+                assert missing_h.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+                let hp: bloodyfast.ValidationProblem = missing_h.json<bloodyfast.ValidationProblem>()?
+                assert hp.errors.len() == 1u64
+                assert hp.errors[0].loc[0] == "header"
+                assert hp.errors[0].err_type == "missing"
+
+                let bad_json = http.call_req(http.TestReq.post("/items").body_json("{bad"))
+                assert bad_json.status == 422u16
+                let bp: bloodyfast.ValidationProblem = bad_json.json<bloodyfast.ValidationProblem>()?
+                assert bp.errors.len() == 1u64
+                assert bp.errors[0].loc[0] == "body"
+                assert bp.errors[0].err_type == "json_invalid"
+
+                let biz_404 = http.call_req(http.TestReq.get("/items/999").header("X-Tenant", "acme"))
+                assert biz_404.status == 404u16
+            }
+        }
+    }
 }
