@@ -148,6 +148,14 @@ blood run hello_api.main
 
 Once running, open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/redoc`, or `http://127.0.0.1:8000/openapi.json`.
 
+## For Coding Agents
+
+Give Claude Code, OpenCode, Codex, or any coding agent this repo skill before asking it to build or test `bloodyfast` services:
+
+```text
+Read skills/bloodyfast/SKILL.md (and .agents/skills/blood/SKILL.md for Blood syntax) before writing or modifying any bloodyfast code or tests.
+```
+
 ## Brand assets
 
 - `docs/assets/banner.png` — README hero banner (`1280×480`)
