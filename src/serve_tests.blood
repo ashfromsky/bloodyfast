@@ -1,0 +1,32 @@
+namespace bloodyfast
+
+test "serve: format_bind_url, parse_bind_addr, parse_env_u64, and BuiltDocs.duplicate" {
+    assert format_bind_url(ServeConfig {}) == "http://127.0.0.1:8000"
+    assert format_bind_url(ServeConfig { addr: http.ANY_ADDR, port: 3000u16 }) == "http://0.0.0.0:3000"
+    assert parse_bind_addr("0.0.0.0", http.LOOPBACK) == http.ANY_ADDR
+    assert parse_bind_addr("localhost", http.ANY_ADDR) == http.LOOPBACK
+    assert parse_bind_addr("10.0.0.1", http.LOOPBACK) == 0x0a00_0001u32
+    assert parse_bind_addr("999.0.0.1", http.LOOPBACK) == http.LOOPBACK
+    assert parse_bind_addr("not-an-ip", http.LOOPBACK) == http.LOOPBACK
+
+    assert parse_env_u64(" 8080 ", 1u64, 65535u64, 8000u64) == 8080u64
+    assert parse_env_u64("0", 1u64, 65535u64, 8000u64) == 8000u64
+    assert parse_env_u64("99999", 1u64, 65535u64, 8000u64) == 8000u64
+    assert parse_env_u64("abc", 1u64, 65535u64, 8000u64) == 8000u64
+
+    let built = FastApi {
+        openapi: OpenApiConfig { title: "Dup API", version: "1.0.0" },
+    }
+        .with_defaults()
+        .with_cors(cors_permissive())
+        .with_llms_txt()
+        .build()
+    let copy = BuiltDocs.duplicate(built)
+    assert copy.openapi_json == built.openapi_json
+    assert copy.docs_html == built.docs_html
+    assert copy.llms_txt == built.llms_txt
+    assert copy.health_url == .Some("/health")
+    assert copy.llms_txt_url == .Some("/llms.txt")
+    assert copy.validation_422
+    assert copy.wildcard_cors
+}

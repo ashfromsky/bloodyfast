@@ -1,0 +1,132 @@
+namespace bloodyfast
+
+@derive(Copy, Eq, Show)
+pub struct ServeConfig {
+    pub addr: u32 = http.LOOPBACK,
+    pub port: u16 = 8000u16,
+    pub workers: u64 = 1u64,
+    pub drain_ms: u64 = 5000u64,
+    pub graceful_signals: bool = true,
+}
+
+pub fn ServeConfig.from_env(defaults: ServeConfig = ServeConfig {}) -> ServeConfig needs { std.sys.Env } {
+    let addr: u32 = match std.sys.Env.var("HOST") {
+        .Some(raw) => parse_bind_addr(raw.trim(), defaults.addr),
+        .None => defaults.addr,
+    }
+    let port: u16 = match std.sys.Env.var("PORT") {
+        .Some(raw) => parse_env_u64(raw, 1u64, 65535u64, defaults.port.to_u64()).to_u16(),
+        .None => defaults.port,
+    }
+    let workers: u64 = match std.sys.Env.var("WORKERS") {
+        .Some(raw) => parse_env_u64(raw, 1u64, 64u64, defaults.workers),
+        .None => defaults.workers,
+    }
+    ServeConfig {
+        addr,
+        port,
+        workers,
+        drain_ms: defaults.drain_ms,
+        graceful_signals: defaults.graceful_signals,
+    }
+}
+
+pub fn serve(cfg: ServeConfig) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    if cfg.workers <= 1u64 {
+        serve_single(cfg)?
+        return
+    }
+    run_reuseport_workers(cfg.workers - 1u64, cfg)?
+}
+
+pub fn serve_single(cfg: ServeConfig) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    let opts = http.ServeOptions { addr: cfg.addr, drain_ms: cfg.drain_ms }
+    if !cfg.graceful_signals {
+        http.serve_with(cfg.port, opts, |_ms: u64| -> http.TickAction { .Continue })?
+        return
+    }
+    let listener: std.os.Fd = http.listen_on(cfg.addr, cfg.port)?
+    defer std.sys.Net.close_quiet(move listener)
+    let signals: std.sys.SignalWatcher = std.sys.Signals.open([.Int, .Term])?
+    defer { signals.close() ?? () }
+    http.serve_on_signals(listener, signals, opts, |_ms: u64| -> http.TickAction { .Continue })?
+}
+
+pub fn format_bind_url(cfg: ServeConfig) -> str {
+    let host: str = if cfg.addr == http.ANY_ADDR {
+        "0.0.0.0"
+    } else if cfg.addr == http.LOOPBACK {
+        "127.0.0.1"
+    } else {
+        let a: u32 = (cfg.addr >> 24u32) & 0xffu32
+        let b: u32 = (cfg.addr >> 16u32) & 0xffu32
+        let c: u32 = (cfg.addr >> 8u32) & 0xffu32
+        let d: u32 = cfg.addr & 0xffu32
+        "${a}.${b}.${c}.${d}"
+    }
+    "http://${host}:${cfg.port}"
+}
+
+priv fn serve_shard(cfg: ServeConfig) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let listener: std.os.Fd = http.listen_reuseport_on(cfg.addr, cfg.port)?
+    defer std.sys.Net.close_quiet(move listener)
+    let opts = http.ServeOptions { addr: cfg.addr, drain_ms: cfg.drain_ms }
+    try {
+        http.serve_on(listener, opts, |_ms: u64| -> http.TickAction {
+            if std.tasks.scope_cancelled() { .Stop } else { .Continue }
+        })?
+    } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        rc => fail std.sys.io(.Invalid, std.text.show(rc)),
+    }
+}
+
+priv fn run_reuseport_workers(
+    remaining: u64,
+    cfg: ServeConfig,
+) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    if remaining == 0u64 {
+        serve_shard(cfg)?
+        return
+    }
+    scope {
+        let tok: std.tasks.CancelToken = std.tasks.scope_token()
+        let job = fork {
+            let res = try serve_shard(cfg)
+            if res is .Err(_) {
+                std.tasks.CancelToken.cancel(tok)
+            }
+            res
+        }
+        let primary_res = try run_reuseport_workers(remaining - 1u64, cfg)
+        if primary_res is .Err(_) {
+            std.tasks.CancelToken.cancel(tok)
+        }
+        let worker_res = std.tasks.Task.join_ok(move job)
+        primary_res?
+        worker_res?
+    }
+}
+
+priv fn parse_env_u64(raw: str, min_val: u64, max_val: u64, fallback: u64) -> u64 {
+    let parsed: u64 = std.num.parse_u64(raw.trim()) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return fallback,
+    }
+    if parsed >= min_val && parsed <= max_val { parsed } else { fallback }
+}
+
+priv fn parse_bind_addr(raw: str, fallback: u32) -> u32 {
+    if raw == "0.0.0.0" { return http.ANY_ADDR }
+    if raw == "127.0.0.1" || raw == "localhost" { return http.LOOPBACK }
+    let parts: Vec<str> = raw.split(".")
+    if parts.len() != 4u64 { return fallback }
+    let out: u32 = 0u32
+    for part in parts {
+        let octet: u64 = std.num.parse_u64(part) catch {
+            std.Malformed { .. } | std.Overflow { .. } => return fallback,
+        }
+        if octet > 255u64 { return fallback }
+        out = (out << 8u32) | octet.to_u32()
+    }
+    out
+}
