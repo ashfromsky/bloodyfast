@@ -13,7 +13,6 @@ pub struct FastApi {
     pub openapi_url: Option<str> = .Some("/openapi.json"),
     pub docs: DocsConfig = DocsConfig {},
     pub cors: Option<http.CorsConfig> = .None,
-    pub wildcard_cors: bool = false,
     pub error_policy: Option<http.ProblemPolicy> = .None,
     pub validation_422: bool = false,
     pub health_url: Option<str> = .None,
