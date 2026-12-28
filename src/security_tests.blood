@@ -1,0 +1,140 @@
+namespace bloodyfast
+
+priv const SEC_BEARER_ID: u32 = 1u32
+priv const SEC_HEADER_KEY_ID: u32 = 2u32
+priv const SEC_QUERY_KEY_ID: u32 = 3u32
+priv const SEC_COOKIE_KEY_ID: u32 = 4u32
+
+priv layer SecurityExtractApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/bearer", SEC_BEARER_ID)?
+        b.add(.Get, "/header-key", SEC_HEADER_KEY_ID)?
+        b.add(.Get, "/query-key", SEC_QUERY_KEY_ID)?
+        b.add(.Get, "/cookie-key", SEC_COOKIE_KEY_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let id: u32 = req.route_id()
+        if id == SEC_BEARER_ID {
+            match extract_bearer(req) {
+                .Some(tok) => http.Response.ok(move tok),
+                .None => unauthorized_bearer("Not authenticated"),
+            }
+        } else if id == SEC_HEADER_KEY_ID {
+            match extract_api_key(req, "X-API-Key", .Header) {
+                .Some(key) => http.Response.ok(move key),
+                .None => unauthorized_api_key("Missing API key"),
+            }
+        } else if id == SEC_QUERY_KEY_ID {
+            match extract_api_key(req, "api_key", .Query) {
+                .Some(key) => http.Response.ok(move key),
+                .None => unauthorized_api_key("Missing API key"),
+            }
+        } else if id == SEC_COOKIE_KEY_ID {
+            match extract_api_key(req, "session_key", .Cookie) {
+                .Some(key) => http.Response.ok(move key),
+                .None => unauthorized_api_key("Missing API key"),
+            }
+        } else {
+            http.Response.status(404u16)
+        }
+    }
+}
+
+test "security: extract_bearer handles valid token, case-insensitive scheme, whitespace, empty, and Basic" {
+    provide { SecurityExtractApp } {
+        let valid = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "Bearer tok-123"),
+        )
+        assert valid.status == 200u16
+        assert valid.body_text()? == "tok-123"
+
+        let lower = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "bearer tok-lower"),
+        )
+        assert lower.status == 200u16
+        assert lower.body_text()? == "tok-lower"
+
+        let mixed = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "BeArEr   tok-space   "),
+        )
+        assert mixed.status == 200u16
+        assert mixed.body_text()? == "tok-space"
+
+        let empty = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "Bearer   "),
+        )
+        assert empty.status == 401u16
+        assert empty.header("WWW-Authenticate") == .Some("Bearer")
+        assert empty.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+
+        let bare = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "Bearer"),
+        )
+        assert bare.status == 401u16
+        assert bare.header("WWW-Authenticate") == .Some("Bearer")
+
+        let basic = http.call_req(
+            http.TestReq.get("/bearer").header("Authorization", "Basic dXNlcjpwYXNz"),
+        )
+        assert basic.status == 401u16
+        assert basic.header("WWW-Authenticate") == .Some("Bearer")
+
+        let missing = http.call_req(http.TestReq.get("/bearer"))
+        assert missing.status == 401u16
+        assert missing.header("WWW-Authenticate") == .Some("Bearer")
+        let prob: http.ProblemDetails = missing.json<http.ProblemDetails>()?
+        assert prob.status == .Some(401u16)
+        assert prob.detail == "Not authenticated"
+    }
+}
+
+test "security: extract_api_key reads header, query, and cookie locations" {
+    provide { SecurityExtractApp } {
+        let h_ok = http.call_req(
+            http.TestReq.get("/header-key").header("x-api-key", "  hdr-secret  "),
+        )
+        assert h_ok.status == 200u16
+        assert h_ok.body_text()? == "hdr-secret"
+
+        let h_empty = http.call_req(
+            http.TestReq.get("/header-key").header("X-API-Key", "   "),
+        )
+        assert h_empty.status == 401u16
+        assert h_empty.content_type() == .Some(http.PROBLEM_MEDIA_TYPE)
+
+        let h_miss = http.call_req(http.TestReq.get("/header-key"))
+        assert h_miss.status == 401u16
+        let h_prob: http.ProblemDetails = h_miss.json<http.ProblemDetails>()?
+        assert h_prob.status == .Some(401u16)
+        assert h_prob.detail == "Missing API key"
+
+        let q_ok = http.call_req(
+            http.TestReq.get("/query-key?foo=bar&api_key=qry-secret"),
+        )
+        assert q_ok.status == 200u16
+        assert q_ok.body_text()? == "qry-secret"
+
+        let q_empty = http.call_req(
+            http.TestReq.get("/query-key?api_key=%20%20"),
+        )
+        assert q_empty.status == 401u16
+
+        let q_miss = http.call_req(http.TestReq.get("/query-key?foo=bar"))
+        assert q_miss.status == 401u16
+
+        let c_ok = http.call_req(
+            http.TestReq.get("/cookie-key").header("Cookie", "other=1; session_key=ck-secret"),
+        )
+        assert c_ok.status == 200u16
+        assert c_ok.body_text()? == "ck-secret"
+
+        let c_miss = http.call_req(
+            http.TestReq.get("/cookie-key").header("Cookie", "other=1"),
+        )
+        assert c_miss.status == 401u16
+    }
+}

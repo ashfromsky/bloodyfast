@@ -1,0 +1,72 @@
+namespace bloodyfast
+
+@derive(Copy, Eq, Show)
+pub enum ApiKeyIn {
+    Header,
+    Query,
+    Cookie,
+}
+
+@derive(Eq, Show)
+pub enum SecurityScheme {
+    HttpBearer { bearer_format: str, description: str },
+    ApiKey { name: str, location: ApiKeyIn, description: str },
+}
+
+@derive(Eq, Show)
+pub struct NamedSecurityScheme {
+    pub name: str,
+    pub scheme: SecurityScheme,
+}
+
+pub fn extract_bearer(req: http.Request) -> Option<str> {
+    req.bearer()
+}
+
+pub fn unauthorized_bearer(detail: str) -> http.Response {
+    http.problem(401u16, detail).with_header("WWW-Authenticate", "Bearer")
+}
+
+pub fn extract_api_key(req: http.Request, name: str, location: ApiKeyIn) -> Option<str> {
+    match location {
+        .Header => http.api_key_header(req.wire(), req.rx.view_of(), name),
+        .Query => extract_query_api_key(req, name),
+        .Cookie => {
+            let .Some(val) = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) else {
+                return .None
+            }
+            if val.len() == 0 {
+                .None
+            } else {
+                .Some(val)
+            }
+        },
+    }
+}
+
+pub fn unauthorized_api_key(detail: str) -> http.Response {
+    http.problem(401u16, detail)
+}
+
+priv fn extract_query_api_key(req: http.Request, name: str) -> Option<str> {
+    let raw: str = try {
+        std.bytes.to_str(req.query())?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    if raw.len() == 0 {
+        return .None
+    }
+    let pairs: Vec<(str, str)> = try {
+        http.parse_query_pairs(raw)?
+    } catch {
+        _ => return .None,
+    }
+    for pair in pairs {
+        if pair.0 == name {
+            let trimmed: str = pair.1.trim()
+            return if trimmed.len() > 0 { .Some(trimmed) } else { .None }
+        }
+    }
+    .None
+}
