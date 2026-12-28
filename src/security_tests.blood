@@ -138,3 +138,70 @@ test "security: extract_api_key reads header, query, and cookie locations" {
         assert c_miss.status == 401u16
     }
 }
+
+@derive(http.Api)
+priv service E2eAuthApi {
+    @http.get(path: "/me")
+    @http.request(req)
+    fn me(req: http.Request) -> http.Response
+
+    @http.get(path: "/public", public: true)
+    fn public_info() -> str
+}
+
+priv layer E2eAuthApiLive: E2eAuthApi {
+    fn me(req: http.Request) -> http.Response {
+        if extract_bearer(req) is .Some(tok) {
+            return http.Response.ok("bearer:${tok}")
+        }
+        if extract_api_key(req, "X-API-Key", .Header) is .Some(key) {
+            return http.Response.ok("key:${key}")
+        }
+        unauthorized_bearer("Not authenticated")
+    }
+
+    fn public_info() -> str {
+        "open"
+    }
+}
+
+test "security: end-to-end TestClient auth flow and OpenAPI securitySchemes" {
+    let built = FastApi {
+        openapi: OpenApiConfig { title: "Auth E2E", version: "1.0.0" },
+    }
+        .include_router(E2eAuthApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .with_api_key_auth("ApiKeyAuth", "X-API-Key")
+        .build()
+
+    provide { E2eAuthApiLive, E2eAuthApi.Http.App } {
+        provide { App(move built) } {
+            let anon = TestClient.new()
+
+            let denied = anon.get("/me")
+            assert denied.header("WWW-Authenticate") == .Some("Bearer")
+            denied.assert_problem(401u16)
+
+            let pub_res = anon.get("/public")
+            assert pub_res.text() == "open"
+            pub_res.assert_status(200u16)
+
+            let bearer_res = anon.with_bearer("jwt-token-1").get("/me")
+            assert bearer_res.text() == "bearer:jwt-token-1"
+            bearer_res.assert_status(200u16)
+
+            let key_res = anon.with_header("X-API-Key", "api-secret-1").get("/me")
+            assert key_res.text() == "key:api-secret-1"
+            key_res.assert_status(200u16)
+
+            let spec_res = anon.get("/openapi.json").assert_status(200u16)
+            let spec: std.json.Value = std.json.Value.parse(spec_res.text())?
+            let schemes = must_obj_get(must_obj_get(spec, "components"), "securitySchemes")
+            assert must_obj_get(must_obj_get(schemes, "BearerAuth"), "scheme").as_str() == .Some("bearer")
+            assert must_obj_get(must_obj_get(schemes, "ApiKeyAuth"), "name").as_str() == .Some("X-API-Key")
+            let paths = must_obj_get(spec, "paths")
+            assert must_obj_get(must_obj_get(must_obj_get(paths, "/me"), "get"), "security").len() == 2
+            assert must_obj_get(must_obj_get(must_obj_get(paths, "/public"), "get"), "security").is_null()
+        }
+    }
+}
