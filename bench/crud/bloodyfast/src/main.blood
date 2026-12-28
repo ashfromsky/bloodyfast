@@ -49,6 +49,12 @@ pub fn ItemStore.new() -> ItemStore {
     }
 }
 
+pub fn ItemStore.share(store: ItemStore) -> ItemStore {
+    ItemStore {
+        inner: std.sync.Shared.share<std.sync.Mutex<ItemState>>(store.inner),
+    }
+}
+
 pub fn ItemStore.close(move store: ItemStore) {
     let ItemStore { inner } = move store
     std.sync.Shared.release_mutex<ItemState>(move inner)
@@ -261,17 +267,91 @@ priv fn resolve_port() -> u16 needs { std.sys.Env } {
     }
 }
 
+priv fn resolve_workers() -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var("WORKERS") {
+        .Some(raw) => {
+            let parsed: u64 = std.num.parse_u64(raw.trim()) catch {
+                std.Malformed { .. } | std.Overflow { .. } => return 1u64,
+            }
+            if parsed >= 1u64 && parsed <= 64u64 {
+                parsed
+            } else {
+                1u64
+            }
+        },
+        .None => 1u64,
+    }
+}
+
+priv fn run_shard(
+    port: u16,
+    move store: ItemStore,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    defer store.close()
+    let listener: std.os.Fd = http.listen_reuseport_on(http.LOOPBACK, port)?
+    defer std.sys.Net.close_quiet(move listener)
+    let app = build_app()
+    provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
+        provide { bloodyfast.App(move app) } {
+            try {
+                http.serve_on(listener, http.ServeOptions {}, |_ms: u64| -> http.TickAction {
+                    if std.tasks.scope_cancelled() { .Stop } else { .Continue }
+                })?
+            } catch {
+                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+                rc => fail std.sys.io(.Invalid, std.text.show(rc)),
+            }
+        }
+    }
+}
+
+priv fn run_workers(
+    remaining: u64,
+    port: u16,
+    store: ItemStore,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    if remaining == 0u64 {
+        run_shard(port, store.share())?
+        return
+    }
+    scope {
+        let tok: std.tasks.CancelToken = std.tasks.scope_token()
+        let job = fork {
+            let res = try run_shard(port, store.share())
+            if res is .Err(_) {
+                std.tasks.CancelToken.cancel(tok)
+            }
+            res
+        }
+        let primary_res = try run_workers(remaining - 1u64, port, store)
+        if primary_res is .Err(_) {
+            std.tasks.CancelToken.cancel(tok)
+        }
+        let worker_res = std.tasks.Task.join_ok(move job)
+        primary_res?
+        worker_res?
+    }
+}
+
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host } {
         let port: u16 = resolve_port()
+        let workers: u64 = resolve_workers()
         let store = ItemStore.new()
         defer store.close()
-        let app = build_app()
-        provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
-            provide { bloodyfast.App(move app) } {
-                std.sys.Stdio.write_out("Listening on http://127.0.0.1:${port}\n")?
-                http.serve(port)?
+        if workers <= 1u64 {
+            let app = build_app()
+            provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
+                provide { bloodyfast.App(move app) } {
+                    std.sys.Stdio.write_out("Listening on http://127.0.0.1:${port}\n")?
+                    http.serve(port)?
+                }
             }
+            return
+        }
+        std.sys.Stdio.write_out("Listening on http://127.0.0.1:${port} (${workers} workers)\n")?
+        provide { std.tasks.PoolTasks } {
+            run_workers(workers - 1u64, port, store)?
         }
     }
 }
