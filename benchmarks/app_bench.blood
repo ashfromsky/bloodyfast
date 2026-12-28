@@ -393,3 +393,25 @@ pub fn bench_llms_and_contract(mut b: std.perf.Bencher) -> u64 {
         last
     }
 }
+
+pub fn bench_responses_and_testclient(mut b: std.perf.Bencher) -> u64 {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App, bloodyfast.App(move app) } {
+        let client = bloodyfast.TestClient.new().with_cookie("sid", "bench").with_api_key("X-Tenant", "acme")
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let redir = bloodyfast.redirect_see_other("/items/42")
+            h = fnv_u64(fnv_str(h, redir.header("Location") ?? ""), redir.status.to_u64())
+
+            let err = bloodyfast.conflict("duplicate")
+            h = fnv_u64(h, err.status.to_u64())
+
+            let got = client.get("/items/42?limit=10&cursor=abc").assert_status(200u16)
+            h = hash_test_res(h, got.inner)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}

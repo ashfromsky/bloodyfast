@@ -186,7 +186,8 @@ test "hello_api routes and docs" {
 | `src/cors.blood` | `Cors(cfg)`, `cors_permissive()` |
 | `src/errors.blood` | `ErrorFormat(policy)` |
 | `src/logging.blood` | `RequestLog` |
-| `src/testclient.blood` | `TestClient`, `TestResponse` |
+| `src/responses.blood` | `redirect`, `redirect_see_other`, `redirect_permanent`, `HttpError`, `bad_request`, `not_found`, `conflict`, `too_many_requests`, `internal_error` |
+| `src/testclient.blood` | `TestClient` (`with_header`, `with_bearer`, `with_api_key`, `with_cookie`, `get`, `head`, `delete`, `options`, `post_json`, `put_json`, `patch_json`, `post_bytes`, `post_form`, `send`), `TestResponse` (`assert_status`, `assert_header`, `assert_contains`, `assert_json`, `assert_problem`, `assert_validation_field`) |
 
 ## Where to Read Next
 

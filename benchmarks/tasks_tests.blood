@@ -413,3 +413,23 @@ test "task 13: GET /llms.txt serves compact agent digest and verify_contract val
         assert bloodyfast.verify_contract(contracts).is_ok()
     }
 }
+
+test "task 14: redirect helpers, HttpError constructors, and extended TestClient helpers" {
+    let r = bloodyfast.redirect("/target", 302u16)
+    assert r.status == 302u16 && r.header("Location") == .Some("/target")
+    assert bloodyfast.redirect_permanent("/moved").status == 308u16
+    assert bloodyfast.conflict("exists").status == 409u16
+    assert bloodyfast.too_many_requests("limit").status == 429u16
+
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App, bloodyfast.App(move app) } {
+        let client = bloodyfast.TestClient.new()
+            .with_api_key("X-Tenant", "acme")
+            .with_cookie("sid", "t14")
+        let _ = client.head("/items/42?limit=10").assert_status(200u16)
+        let _ = client.get("/items/42?limit=10&cursor=abc")
+            .assert_status(200u16)
+            .assert_header("content-type", "application/json")
+            .assert_json<Item>(Item { id: 42u64, name: "item-42", tenant: "acme", limit: 10u64, cursor: .Some("abc") })
+    }
+}
