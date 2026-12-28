@@ -18,7 +18,7 @@ A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSche
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-330D14" alt="MIT License"></a>
 </p>
 
-[Install](#install) · [Quickstart](#quickstart) · [How it works](#why-bloodyfast--architecture) · [Benchmarks](#benchmarks) · [Examples](#in-code) · [Parity matrix](docs/fastapi-parity.md) · [Contributing](CONTRIBUTING.md)
+[Install](#install) · [Quickstart](#quickstart) · [How it works](#why-bloodyfast--architecture) · [Benchmarks](#benchmarks) · [Roadmap](#roadmap) · [Examples](#in-code) · [Parity matrix](docs/fastapi-parity.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -252,6 +252,12 @@ To run the cross-framework CRUD suite against Axum and FastAPI (requires Go, Rus
 - **Schema limitations:** Automatic JSON Schema emission for `where` refinement bounds and recursive `std.JsonSchema` derives are not yet supported; register custom schemas via `.with_raw_schema(...)`.
 - **Out of MVP scope:** OAuth2/OIDC flows, multipart file uploads, streaming responses, and WebSockets are deferred.
 
+## Roadmap
+
+Path from `v0.1.0` (early alpha on Blood `v0.0.25`) to production-ready `v1.0.0`, ordered by dependency:
+
+<img src="docs/assets/roadmap.png" alt="BloodyFast roadmap from v0.1.0 alpha through v0.2.0, v0.3.0, v0.4.0, v0.5.0 to v1.0.0" width="100%">
+
 ## Documentation & Community
 
 - [`docs/fastapi-parity.md`](docs/fastapi-parity.md) — feature parity matrix & roadmap
@@ -274,6 +280,7 @@ Read skills/bloodyfast/SKILL.md (and .agents/skills/blood/SKILL.md for Blood syn
 - `docs/assets/bench-overview.png` — benchmark overview hero banner (`1280×640`)
 - `docs/assets/bench-scenarios.png` — 10-scenario throughput matrix banner (`1280×720`)
 - `docs/assets/bench-footprint.png` — latency, RSS, and binary footprint banner (`1280×560`)
+- `docs/assets/roadmap.png` — release roadmap banner `v0.1.0` to `v1.0.0` (`1280×1504`)
 - `docs/assets/swagger-ui.png` — BloodyFast Swagger UI `/docs` design (`1440×1280`)
 - `docs/assets/code-hello-api.png` — Hello API showcase (`1280×560`)
 - `docs/assets/code-contracts.png` — Typed contracts showcase (`1280×560`)
