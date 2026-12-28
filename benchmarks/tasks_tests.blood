@@ -353,3 +353,24 @@ test "task 09: RequestLog records method, path, status, and duration without lea
     assert entries[1].contains("status=404") && entries[1].contains("Warn")
     assert entries[2].contains("status=500") && entries[2].contains("Error")
 }
+
+test "task 10b: BearerAuth and ApiKeyAuth enforce AuthPolicy.from_contract with constant-time compare" {
+    let policy = bloodyfast.AuthPolicy.from_contract(SecurityBenchApi.Http.contract())
+    let app = build_security_bench_app()
+    provide { SecurityBenchApiLive, SecurityBenchApi.Http.App, bloodyfast.BearerAuth("bench-tok", policy), bloodyfast.App(move app) } {
+        let anon = bloodyfast.TestClient.new()
+        let denied = anon.get("/me").assert_problem(401u16)
+        assert denied.header("WWW-Authenticate") == .Some("Bearer")
+        let _ = anon.with_bearer("wrong").get("/me").assert_problem(401u16)
+        assert anon.with_bearer("bench-tok").get("/me").assert_status(200u16).text() == "bearer:bench-tok"
+        assert anon.get("/public").assert_status(200u16).text() == "ok"
+        let _ = anon.get("/openapi.json").assert_status(200u16)
+    }
+
+    provide { SecurityBenchApiLive, SecurityBenchApi.Http.App, bloodyfast.ApiKeyAuth("X-API-Key", .Header, "bench-key", policy) } {
+        let anon = bloodyfast.TestClient.new()
+        let _ = anon.get("/me").assert_problem(401u16)
+        assert anon.with_header("X-API-Key", "bench-key").get("/me").assert_status(200u16).text() == "key:bench-key"
+        assert anon.get("/public").assert_status(200u16).text() == "ok"
+    }
+}

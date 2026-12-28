@@ -324,3 +324,27 @@ pub fn bench_cors_middleware(mut b: std.perf.Bencher) -> u64 {
         last
     }
 }
+
+pub fn bench_security_guards(mut b: std.perf.Bencher) -> u64 {
+    let policy = bloodyfast.AuthPolicy.from_contract(SecurityBenchApi.Http.contract())
+    provide { SecurityBenchApiLive, SecurityBenchApi.Http.App, bloodyfast.BearerAuth("bench-tok", policy) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let denied = http.call_req(http.TestReq.get("/me"))
+            assert denied.status == 401u16
+            h = hash_test_res(h, denied)
+
+            let ok = http.call_req(http.TestReq.get("/me").bearer("bench-tok"))
+            assert ok.status == 200u16
+            h = hash_test_res(h, ok)
+
+            let pub_ok = http.call_req(http.TestReq.get("/public"))
+            assert pub_ok.status == 200u16
+            h = hash_test_res(h, pub_ok)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}

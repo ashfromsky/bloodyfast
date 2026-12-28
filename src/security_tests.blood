@@ -201,3 +201,91 @@ test "security: end-to-end TestClient auth flow and OpenAPI securitySchemes" {
         }
     }
 }
+
+@derive(http.Api)
+priv service GuardedApi {
+    @http.get(path: "/public", public: true)
+    fn open() -> str
+
+    @http.get(path: "/items/{id}")
+    fn read_secret(id: u64) -> str
+}
+
+priv layer GuardedApiLive: GuardedApi {
+    fn open() -> str { "public" }
+    fn read_secret(id: u64) -> str { "secret:${id}" }
+}
+
+test "security: secure_eq and forbidden helper" {
+    assert secure_eq("abc123", "abc123")
+    assert !secure_eq("abc123", "abc124")
+    assert !secure_eq("abc", "abcd")
+    assert secure_eq("", "")
+    assert !secure_eq("", "a")
+
+    let res = forbidden("Admin role required")
+    assert res.status == 403u16
+    assert res.content_type == http.PROBLEM_MEDIA_TYPE
+    let body: str = match res.body {
+        .Text(t) => t,
+        _ => "",
+    }
+    let prob: http.ProblemDetails = std.json.decode<http.ProblemDetails>(body)?
+    assert prob.status == .Some(403u16)
+    assert prob.detail == "Admin role required"
+}
+
+test "security: BearerAuth enforces AuthPolicy inside bloodyfast.App while preserving docs, health, 404, and 405" {
+    let policy = AuthPolicy.from_contract(GuardedApi.Http.contract())
+    let built = FastApi {
+        openapi: OpenApiConfig { title: "Guard API", version: "1.0.0" },
+    }
+        .include_router(GuardedApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .with_error_format(.Redact)
+        .with_health("/health")
+        .build()
+
+    provide { GuardedApiLive, GuardedApi.Http.App, BearerAuth("s3cr3t", policy), App(move built) } {
+        let anon = TestClient.new()
+        let authed = anon.with_bearer("s3cr3t")
+
+        assert anon.get("/public").assert_status(200u16).text() == "public"
+        let _ = anon.send(http.TestReq.head("/public")).assert_status(200u16)
+        let _ = anon.get("/health").assert_status(200u16)
+        let _ = anon.get("/openapi.json").assert_status(200u16)
+        let _ = anon.get("/docs").assert_status(200u16)
+        let _ = anon.get("/missing").assert_problem(404u16)
+        let _ = anon.send(http.TestReq.post("/public")).assert_status(405u16)
+
+        let unauth = anon.get("/items/7").assert_problem(401u16)
+        assert unauth.header("WWW-Authenticate") == .Some("Bearer")
+        let _ = anon.with_bearer("wrong").get("/items/7").assert_problem(401u16)
+        assert authed.get("/items/7").assert_status(200u16).text() == "secret:7"
+    }
+}
+
+test "security: ApiKeyAuth enforces header, query, and cookie policies" {
+    let policy = AuthPolicy.protect_all().allow_public(.Get, "/public/")
+
+    provide { GuardedApiLive, GuardedApi.Http.App, ApiKeyAuth("X-API-Key", .Header, "hdr-k", policy) } {
+        let anon = TestClient.new()
+        assert anon.get("/public").assert_status(200u16).text() == "public"
+        let _ = anon.get("/items/3").assert_problem(401u16)
+        let _ = anon.with_header("X-API-Key", "nope").get("/items/3").assert_problem(401u16)
+        assert anon.with_header("X-API-Key", "hdr-k").get("/items/3").assert_status(200u16).text() == "secret:3"
+    }
+
+    provide { GuardedApiLive, GuardedApi.Http.App, ApiKeyAuth("api_key", .Query, "qry-k", policy) } {
+        let anon = TestClient.new()
+        let _ = anon.get("/items/3").assert_problem(401u16)
+        assert anon.get("/items/3?api_key=qry-k").assert_status(200u16).text() == "secret:3"
+    }
+
+    provide { GuardedApiLive, GuardedApi.Http.App, ApiKeyAuth("sid", .Cookie, "ck-valid", AuthPolicy.protect_all()) } {
+        let anon = TestClient.new()
+        let _ = anon.get("/public").assert_problem(401u16)
+        let _ = anon.with_header("Cookie", "sid=bad").get("/items/3").assert_problem(401u16)
+        assert anon.with_header("Cookie", "sid=ck-valid").get("/items/3").assert_status(200u16).text() == "secret:3"
+    }
+}
