@@ -1,0 +1,54 @@
+namespace bloodyfast
+
+@derive(http.Api)
+priv service LlmsDemoApi {
+    /// Fetch all items.
+    @http.get(path: "/items", public: true)
+    fn list_items() -> Vec<Greeting>
+
+    /// Create a greeting.
+    @http.post(path: "/items", status: 201)
+    fn create_item(input: Greeting) -> http.Response
+}
+
+priv layer LlmsDemoApiLive: LlmsDemoApi {
+    fn list_items() -> Vec<Greeting> { [] }
+    fn create_item(input: Greeting) -> http.Response { http.Response.json<Greeting>(201u16, input) }
+}
+
+test "llms: renders compact markdown digest and serves GET /llms.txt" {
+    let built = FastApi {
+        openapi: OpenApiConfig {
+            title: "LLMs Demo",
+            version: "2.0.0",
+            description: "Compact agent guide.",
+            servers: [OpenApiServer { url: "https://api.example.com", description: "Prod" }],
+        },
+    }
+        .include_router(LlmsDemoApi.Http.contract())
+        .with_schema<Greeting>("Greeting")
+        .with_bearer_auth("BearerAuth")
+        .with_operation_meta("create_item", OperationMeta {
+            deprecated: true,
+            response_type: .Some("Greeting"),
+            security: .Some(["BearerAuth"]),
+        })
+        .with_llms_txt()
+        .build()
+
+    assert built.llms_txt.contains("# LLMs Demo (v2.0.0)")
+    assert built.llms_txt.contains("Compact agent guide.")
+    assert built.llms_txt.contains("https://api.example.com")
+    assert built.llms_txt.contains("BearerAuth: HTTP Bearer (JWT)")
+    assert built.llms_txt.contains("`GET /items` (200) — Fetch all items. [public] -> `Vec<Greeting>`")
+    assert built.llms_txt.contains("`POST /items` (201) — Create a greeting. [BearerAuth] [deprecated] -> `Greeting`")
+    assert built.llms_txt.contains("ValidationProblem")
+
+    provide { LlmsDemoApiLive, LlmsDemoApi.Http.App, App(move built) } {
+        let client = TestClient.new()
+        let res = client.get("/llms.txt").assert_status(200u16)
+        assert (res.header("content-type") ?? "").contains("text/plain")
+        assert res.text().contains("# LLMs Demo (v2.0.0)")
+        let _ = client.send(http.TestReq.post("/llms.txt")).assert_status(405u16)
+    }
+}

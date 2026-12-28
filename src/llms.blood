@@ -1,0 +1,108 @@
+namespace bloodyfast
+
+pub fn render_llms_txt(doc: ApiDoc) -> str {
+    let out: str = "# ${doc.config.title} (v${doc.config.version})\n"
+    if doc.config.description.len() > 0u64 {
+        out.push("\n${doc.config.description}\n")
+    }
+    if doc.config.servers.len() > 0u64 {
+        out.push("\n## Servers\n")
+        for srv in doc.config.servers {
+            if srv.description.len() > 0u64 {
+                out.push("- ${srv.url} — ${srv.description}\n")
+            } else {
+                out.push("- ${srv.url}\n")
+            }
+        }
+    }
+    if doc.config.security_schemes.len() > 0u64 {
+        out.push("\n## Auth\n")
+        for entry in doc.config.security_schemes {
+            match entry.scheme {
+                .HttpBearer { bearer_format, .. } => {
+                    out.push("- ${entry.name}: HTTP Bearer")
+                    if bearer_format.len() > 0u64 {
+                        out.push(" (${bearer_format})")
+                    }
+                    out.push("\n")
+                },
+                .ApiKey { name, location, .. } => {
+                    out.push("- ${entry.name}: API Key `${name}` in ${api_key_in_name(location)}\n")
+                },
+            }
+        }
+    }
+    out.push("\n## Endpoints\n")
+    for c in doc.contracts {
+        for ep in c.endpoints {
+            let meta_opt: Option<OperationMeta> = find_operation_meta(doc.config.operation_meta, ep)
+            let method: str = http.method_name(ep.method)
+            out.push("- `${method} ${ep.path}` (${ep.status})")
+            let summary: str = match meta_opt {
+                .Some(m) => match m.summary {
+                    .Some(s) => s.clone(),
+                    .None => ep.summary.clone(),
+                },
+                .None => ep.summary.clone(),
+            }
+            if summary.len() > 0u64 {
+                out.push(" — ${summary}")
+            }
+            let auth_tag: str = llms_auth_label(ep, meta_opt, doc.config.security_schemes)
+            out.push(" [${auth_tag}]")
+            if meta_opt is .Some(m) && m.deprecated {
+                out.push(" [deprecated]")
+            }
+            let resp_ty: str = match meta_opt {
+                .Some(m) => match m.response_type {
+                    .Some(rt) => rt.clone(),
+                    .None => ep.response_type.clone(),
+                },
+                .None => ep.response_type.clone(),
+            }
+            let clean_resp: str = unwrap_generic(resp_ty, "With<") ?? resp_ty.trim()
+            if clean_resp.len() > 0u64 && clean_resp != "()" && clean_resp != "Response" {
+                out.push(" -> `${clean_resp}`")
+            }
+            out.push("\n")
+            if ep.params.len() > 0u64 {
+                let pparts: Vec<str> = []
+                for p in ep.params {
+                    let loc: str = match p.location {
+                        .Path => "path",
+                        .Query => "query",
+                        .Header => "header",
+                        .Cookie => "cookie",
+                        .Body => "body:json",
+                        .Form => "body:form",
+                        .RawBody => "body:bytes",
+                    }
+                    let req_mark: str = if p.required { "*" } else { "" }
+                    pparts.push("${p.wire_name}${req_mark}:${loc}(${p.type_name})")
+                }
+                out.push("  params: ${std.text.join(pparts, ", ")}\n")
+            }
+        }
+    }
+    if doc.config.include_problem_response {
+        out.push("\n## Errors\n- Format: RFC 9457 `application/problem+json` (5xx redacted by default)\n- Validation: `422` `ValidationProblem` with `errors[]` (`loc`, `msg`, `type`)\n")
+    }
+    out
+}
+
+priv fn llms_auth_label(
+    ep: http.EndpointContract,
+    meta_opt: Option<OperationMeta>,
+    schemes: Vec<NamedSecurityScheme>,
+) -> str {
+    if meta_opt is .Some(m) {
+        if m.security is .Some(names) {
+            return if names.len() == 0u64 { "public" } else { std.text.join(names, "|") }
+        }
+    }
+    if schemes.len() == 0u64 || ep.is_public {
+        "public"
+    } else {
+        "auth"
+    }
+}

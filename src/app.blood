@@ -5,6 +5,7 @@ priv const ROUTE_OPENAPI_ID: u32 = std.u32.MAX - 1u32
 priv const ROUTE_DOCS_ID: u32 = std.u32.MAX - 2u32
 priv const ROUTE_REDOC_ID: u32 = std.u32.MAX - 3u32
 priv const ROUTE_HEALTH_ID: u32 = std.u32.MAX - 4u32
+priv const ROUTE_LLMS_ID: u32 = std.u32.MAX - 5u32
 
 /// FastAPI-style application descriptor combining OpenAPI metadata, docs UI settings,
 /// optional middleware policies, registered `@derive(http.Api)` contracts, and component schemas.
@@ -17,6 +18,7 @@ pub struct FastApi {
     pub validation_422: bool = false,
     pub health_url: Option<str> = .None,
     pub health_in_openapi: bool = false,
+    pub llms_txt_url: Option<str> = .None,
     pub security_schemes: Vec<NamedSecurityScheme> = [],
     pub contracts: Vec<http.ApiContract> = [],
     pub registry: SchemaRegistry = SchemaRegistry.new(),
@@ -35,6 +37,27 @@ pub struct BuiltDocs {
     pub openapi_json: str,
     pub docs_html: str,
     pub redoc_html: str,
+    pub llms_txt_url: Option<str> = .None,
+    pub llms_txt: str = "",
+}
+
+/// Deep-copies `docs` so each `SO_REUSEPORT` worker shard can mount `bloodyfast.App` without re-rendering OpenAPI or HTML.
+pub fn BuiltDocs.duplicate(docs: BuiltDocs) -> BuiltDocs {
+    BuiltDocs {
+        openapi_url: clone_opt_str(docs.openapi_url),
+        docs_url: clone_opt_str(docs.docs_url),
+        redoc_url: clone_opt_str(docs.redoc_url),
+        health_url: clone_opt_str(docs.health_url),
+        cors: clone_opt_cors(docs.cors),
+        wildcard_cors: docs.wildcard_cors,
+        error_policy: docs.error_policy,
+        validation_422: docs.validation_422,
+        openapi_json: docs.openapi_json.clone(),
+        docs_html: docs.docs_html.clone(),
+        redoc_html: docs.redoc_html.clone(),
+        llms_txt_url: clone_opt_str(docs.llms_txt_url),
+        llms_txt: docs.llms_txt.clone(),
+    }
 }
 
 /// Appends a `@derive(http.Api)` service contract to `app` (FastAPI `include_router` counterpart).
@@ -96,6 +119,12 @@ pub fn FastApi.with_health(move app: FastApi, path: str) -> FastApi {
 /// Includes the configured health endpoint in the emitted OpenAPI `3.1.0` specification.
 pub fn FastApi.with_health_openapi(move app: FastApi) -> FastApi {
     app.health_in_openapi = true
+    app
+}
+
+/// Registers a compact `GET <path>` Markdown/text API digest generated for coding agents.
+pub fn FastApi.with_llms_txt(move app: FastApi, path: str = "/llms.txt") -> FastApi {
+    app.llms_txt_url = .Some(path.clone())
     app
 }
 
@@ -228,9 +257,11 @@ pub fn FastApi.build(app: FastApi) -> BuiltDocs {
     let docs_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.docs_url) } else { .None }
     let redoc_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.redoc_url) } else { .None }
     let health_url: Option<str> = non_empty_opt(app.health_url)
+    let llms_txt_url: Option<str> = non_empty_opt(app.llms_txt_url)
     let openapi_json: str = if openapi_url is .Some(_) { app.openapi() } else { "" }
     let docs_html_str: str = if docs_url is .Some(_) { app.render_docs_html().into_str() } else { "" }
     let redoc_html_str: str = if redoc_url is .Some(_) { app.render_redoc_html().into_str() } else { "" }
+    let llms_txt: str = if llms_txt_url is .Some(_) { render_llms_txt(app.openapi_doc()) } else { "" }
     let cors: Option<http.CorsConfig> = clone_opt_cors(app.cors)
     let wildcard_cors: bool = is_opt_unconditional_wildcard_cors(cors)
     BuiltDocs {
@@ -245,6 +276,8 @@ pub fn FastApi.build(app: FastApi) -> BuiltDocs {
         openapi_json,
         docs_html: docs_html_str,
         redoc_html: redoc_html_str,
+        llms_txt_url,
+        llms_txt,
     }
 }
 
@@ -265,6 +298,9 @@ pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
         if docs.health_url is .Some(url) {
             b.add(http.Method.Get, url, ROUTE_HEALTH_ID)?
         }
+        if docs.llms_txt_url is .Some(url) {
+            b.add(http.Method.Get, url, ROUTE_LLMS_ID)?
+        }
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -274,7 +310,7 @@ pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
             }
         }
         let rid: u32 = req.route_id
-        let res: http.Response = if rid < ROUTE_HEALTH_ID {
+        let res: http.Response = if rid < ROUTE_LLMS_ID {
             http.App.handle(mut req)
         } else if req.match_status == 200u16 {
             if rid == ROUTE_HEALTH_ID {
@@ -283,6 +319,13 @@ pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
                     content_type: "application/json",
                     headers: "",
                     body: http.Body.Text("{\"status\":\"ok\"}"),
+                }
+            } else if rid == ROUTE_LLMS_ID {
+                http.Response {
+                    status: 200u16,
+                    content_type: "text/plain; charset=utf-8",
+                    headers: "",
+                    body: http.Body.Text(docs.llms_txt.clone()),
                 }
             } else if rid == ROUTE_OPENAPI_ID {
                 http.Response {
@@ -325,6 +368,13 @@ pub layer EmptyApp: http.App {
             return res
         }
         http.Response.status_problem(404u16)
+    }
+}
+
+priv fn clone_opt_str(opt: Option<str>) -> Option<str> {
+    match opt {
+        .Some(s) => .Some(s.clone()),
+        .None => .None,
     }
 }
 
