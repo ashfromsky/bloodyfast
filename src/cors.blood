@@ -1,6 +1,28 @@
 /// Cross-Origin Resource Sharing (`http.App`) middleware layer over `http.CorsConfig`.
 namespace bloodyfast
 
+priv const WILDCARD_CORS_HEADER: str = "Access-Control-Allow-Origin: *\r\n"
+
+priv fn is_unconditional_wildcard_cors(cfg: http.CorsConfig) -> bool {
+    !cfg.allow_credentials && cfg.allow_origins.len() > 0u64 && cfg.allow_origins[0u64] == "*"
+}
+
+priv fn is_opt_unconditional_wildcard_cors(opt: Option<http.CorsConfig>) -> bool {
+    match opt {
+        .Some(cfg) => is_unconditional_wildcard_cors(cfg),
+        .None => false,
+    }
+}
+
+@inline
+priv fn apply_cors_fast(req: http.Request, mut res: http.Response, cfg: http.CorsConfig, wildcard: bool) {
+    if wildcard && !(req.head.method is .Options) && res.headers.len() == 0u64 {
+        res.headers = WILDCARD_CORS_HEADER
+        return
+    }
+    req.apply_cors(mut res, cfg)
+}
+
 /// Wraps an `http.App` with CORS preflight handling and response headers using `pkg/http`.
 pub layer Cors(cfg: http.CorsConfig): http.App needs { http.App } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -8,11 +30,13 @@ pub layer Cors(cfg: http.CorsConfig): http.App needs { http.App } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if req.cors_preflight(cfg) is .Some(res) {
-            return res
+        if req.head.method is .Options {
+            if req.cors_preflight(cfg) is .Some(res) {
+                return res
+            }
         }
         let res: http.Response = http.App.handle(mut req)
-        req.apply_cors(mut res, cfg)
+        apply_cors_fast(req, mut res, cfg, is_unconditional_wildcard_cors(cfg))
         res
     }
 }

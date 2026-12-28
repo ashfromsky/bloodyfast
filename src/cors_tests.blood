@@ -120,5 +120,28 @@ test "cors: wildcard origin omits Vary Origin and allows uncredentialed requests
         assert res.header("access-control-allow-origin") == .Some("*")
         assert !res.has_header("access-control-allow-credentials")
         assert !res.has_header("vary")
+
+        let no_origin = http.call_req(http.TestReq.get("/items"))
+        assert no_origin.status == 200u16
+        assert no_origin.header("access-control-allow-origin") == .Some("*")
+        assert !no_origin.has_header("vary")
+
+        let opts_no_origin = http.call_req(http.TestReq.options("/items"))
+        assert opts_no_origin.header("access-control-allow-origin") == .Some("*")
+        assert opts_no_origin.has_header("access-control-allow-methods")
+    }
+
+    let cred_wc = http.CorsConfig { allow_origins: ["*"], allow_credentials: true }
+    provide { CorsTestApp, Cors(cred_wc) } {
+        let res = http.call_req(http.TestReq.get("/items").header("Origin", "https://any.example.com"))
+        assert !res.has_header("access-control-allow-origin")
+        assert !res.has_header("access-control-allow-credentials")
+    }
+
+    let mixed = http.CorsConfig { allow_origins: ["https://app.example.com", "*"] }
+    provide { CorsTestApp, Cors(mixed) } {
+        let res = http.call_req(http.TestReq.get("/items").header("Origin", "https://app.example.com"))
+        assert res.header("access-control-allow-origin") == .Some("*")
+        assert !res.has_header("vary")
     }
 }

@@ -13,6 +13,7 @@ pub struct FastApi {
     pub openapi_url: Option<str> = .Some("/openapi.json"),
     pub docs: DocsConfig = DocsConfig {},
     pub cors: Option<http.CorsConfig> = .None,
+    pub wildcard_cors: bool = false,
     pub error_policy: Option<http.ProblemPolicy> = .None,
     pub validation_422: bool = false,
     pub health_url: Option<str> = .None,
@@ -28,6 +29,7 @@ pub struct BuiltDocs {
     pub redoc_url: Option<str>,
     pub health_url: Option<str> = .None,
     pub cors: Option<http.CorsConfig> = .None,
+    pub wildcard_cors: bool = false,
     pub error_policy: Option<http.ProblemPolicy> = .None,
     pub validation_422: bool = false,
     pub openapi_json: str,
@@ -165,12 +167,15 @@ pub fn FastApi.build(app: FastApi) -> BuiltDocs {
     let openapi_json: str = if openapi_url is .Some(_) { app.openapi() } else { "" }
     let docs_html_str: str = if docs_url is .Some(_) { app.render_docs_html().into_str() } else { "" }
     let redoc_html_str: str = if redoc_url is .Some(_) { app.render_redoc_html().into_str() } else { "" }
+    let cors: Option<http.CorsConfig> = clone_opt_cors(app.cors)
+    let wildcard_cors: bool = is_opt_unconditional_wildcard_cors(cors)
     BuiltDocs {
         openapi_url,
         docs_url,
         redoc_url,
         health_url,
-        cors: clone_opt_cors(app.cors),
+        cors,
+        wildcard_cors,
         error_policy: app.error_policy,
         validation_422: app.validation_422,
         openapi_json,
@@ -199,40 +204,49 @@ pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if docs.cors is .Some(cfg) {
+        if docs.cors is .Some(cfg) && req.head.method is .Options {
             if req.cors_preflight(cfg) is .Some(preflight) {
                 return preflight
             }
         }
-        let res: http.Response = if req.route_id() == ROUTE_OPENAPI_ID && req.match_status == 200u16 {
-            http.Response {
-                status: 200u16,
-                content_type: "application/json",
-                headers: "",
-                body: http.Body.Text(docs.openapi_json.clone()),
-            }
-        } else if req.route_id() == ROUTE_DOCS_ID && req.match_status == 200u16 {
-            http.Response.html(200u16, html.Html.raw_trusted(docs.docs_html.clone()))
-        } else if req.route_id() == ROUTE_REDOC_ID && req.match_status == 200u16 {
-            http.Response.html(200u16, html.Html.raw_trusted(docs.redoc_html.clone()))
-        } else if req.route_id() == ROUTE_HEALTH_ID && req.match_status == 200u16 {
-            http.Response {
-                status: 200u16,
-                content_type: "application/json",
-                headers: "",
-                body: http.Body.Text("{\"status\":\"ok\"}"),
+        let rid: u32 = req.route_id
+        let res: http.Response = if rid < ROUTE_HEALTH_ID {
+            http.App.handle(mut req)
+        } else if req.match_status == 200u16 {
+            if rid == ROUTE_HEALTH_ID {
+                http.Response {
+                    status: 200u16,
+                    content_type: "application/json",
+                    headers: "",
+                    body: http.Body.Text("{\"status\":\"ok\"}"),
+                }
+            } else if rid == ROUTE_OPENAPI_ID {
+                http.Response {
+                    status: 200u16,
+                    content_type: "application/json",
+                    headers: "",
+                    body: http.Body.Text(docs.openapi_json.clone()),
+                }
+            } else if rid == ROUTE_DOCS_ID {
+                http.Response.html(200u16, html.Html.raw_trusted(docs.docs_html.clone()))
+            } else if rid == ROUTE_REDOC_ID {
+                http.Response.html(200u16, html.Html.raw_trusted(docs.redoc_html.clone()))
+            } else {
+                http.App.handle(mut req)
             }
         } else {
             http.App.handle(mut req)
         }
-        if docs.validation_422 {
-            res = normalize_validation_response(move res)
+        if res.status >= 400u16 {
+            if docs.validation_422 {
+                res = normalize_validation_response(move res)
+            }
+            if docs.error_policy is .Some(policy) {
+                res = normalize_error_response(move res, policy)
+            }
         }
         if docs.cors is .Some(cfg) {
-            req.apply_cors(mut res, cfg)
-        }
-        if docs.error_policy is .Some(policy) {
-            res = normalize_error_response(move res, policy)
+            apply_cors_fast(req, mut res, cfg, docs.wildcard_cors)
         }
         res
     }
