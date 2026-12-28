@@ -178,21 +178,17 @@ test "security: end-to-end TestClient auth flow and OpenAPI securitySchemes" {
         provide { App(move built) } {
             let anon = TestClient.new()
 
-            let denied = anon.get("/me")
+            let denied = anon.get("/me").assert_problem(401u16)
             assert denied.header("WWW-Authenticate") == .Some("Bearer")
-            denied.assert_problem(401u16)
 
-            let pub_res = anon.get("/public")
+            let pub_res = anon.get("/public").assert_status(200u16)
             assert pub_res.text() == "open"
-            pub_res.assert_status(200u16)
 
-            let bearer_res = anon.with_bearer("jwt-token-1").get("/me")
+            let bearer_res = anon.with_bearer("jwt-token-1").get("/me").assert_status(200u16)
             assert bearer_res.text() == "bearer:jwt-token-1"
-            bearer_res.assert_status(200u16)
 
-            let key_res = anon.with_header("X-API-Key", "api-secret-1").get("/me")
+            let key_res = anon.with_header("X-API-Key", "api-secret-1").get("/me").assert_status(200u16)
             assert key_res.text() == "key:api-secret-1"
-            key_res.assert_status(200u16)
 
             let spec_res = anon.get("/openapi.json").assert_status(200u16)
             let spec: std.json.Value = std.json.Value.parse(spec_res.text())?

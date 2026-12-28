@@ -60,7 +60,7 @@ priv fn extract_query_api_key(req: http.Request, name: str) -> Option<str> {
     let pairs: Vec<(str, str)> = try {
         http.parse_query_pairs(raw)?
     } catch {
-        _ => return .None,
+        http.QueryError.MalformedQuery { .. } | http.QueryError.MissingField { .. } | http.QueryError.DuplicateField { .. } | http.QueryError.InvalidField { .. } => return .None,
     }
     for pair in pairs {
         if pair.0 == name {
