@@ -1,0 +1,114 @@
+namespace bloodyfast
+
+@derive(Eq, Show)
+pub struct ContractReport {
+    pub checked_openapi: u64 = 0u64,
+    pub checked_routes: u64 = 0u64,
+    pub failures: Vec<str> = [],
+}
+
+pub fn ContractReport.is_ok(report: ContractReport) -> bool {
+    report.failures.len() == 0u64
+}
+
+pub fn ContractReport.assert_ok(report: ContractReport) {
+    assert report.failures.len() == 0u64
+}
+
+pub fn verify_openapi_contract(openapi_json: str, contracts: Vec<http.ApiContract>) -> ContractReport {
+    let report = ContractReport {}
+    let parsed: std.json.Value = std.json.Value.parse(openapi_json) catch {
+        std.json.Bad { .. } => {
+            report.failures.push("openapi.json is not valid JSON")
+            return report
+        },
+    }
+    let version_ok: bool = match parsed.get_view("openapi") {
+        .Some(v) => match v.as_str_view() {
+            .Some(s) => s == "3.1.0",
+            .None => false,
+        },
+        .None => false,
+    }
+    if !version_ok {
+        report.failures.push("openapi field must equal 3.1.0")
+    }
+    let .Some(paths_val) = parsed.get_view("paths") else {
+        report.failures.push("missing top-level paths object")
+        return report
+    }
+    for c in contracts {
+        for ep in c.endpoints {
+            report.checked_openapi += 1u64
+            let method_key: str = std.text.lower(http.method_name(ep.method))
+            let has_op: bool = match paths_val.get_view(ep.path) {
+                .Some(path_item) => path_item.get_view(method_key) is .Some(_),
+                .None => false,
+            }
+            if !has_op {
+                report.failures.push("missing OpenAPI operation ${method_key} ${ep.path}")
+            }
+        }
+    }
+    report
+}
+
+pub fn verify_contract(
+    contracts: Vec<http.ApiContract>,
+    openapi_url: str = "/openapi.json",
+) -> ContractReport needs { http.App } {
+    let client = TestClient.new()
+    let spec_res = client.get(openapi_url)
+    if spec_res.status() != 200u16 {
+        let fail_report = ContractReport {}
+        fail_report.failures.push("GET ${openapi_url} returned ${spec_res.status()} instead of 200")
+        return fail_report
+    }
+    let spec_text: str = spec_res.text()
+    let report: ContractReport = verify_openapi_contract(spec_text, contracts)
+    let has_security: bool = match try std.json.Value.parse(spec_text) {
+        .Ok(doc) => match doc.get_view("components") {
+            .Some(comp) => match comp.get_view("securitySchemes") {
+                .Some(schemes) => schemes.len() > 0u64,
+                .None => false,
+            },
+            .None => false,
+        },
+        .Err(_) => false,
+    }
+
+    let bad_method = client.send(http.TestReq.post(openapi_url))
+    if bad_method.status() != 405u16 {
+        report.failures.push("POST ${openapi_url} returned ${bad_method.status()} instead of 405")
+    }
+
+    for c in contracts {
+        for ep in c.endpoints {
+            if !(ep.method is .Get) || ep.path.contains("{") || ep.path.contains("*") {
+                continue
+            }
+            if has_required_non_path_input(ep) {
+                continue
+            }
+            report.checked_routes += 1u64
+            let res = client.get(ep.path)
+            if !ep.is_public && has_security {
+                if res.status() != 401u16 {
+                    report.failures.push("protected GET ${ep.path} returned ${res.status()} instead of 401")
+                }
+            } else if res.status() == 404u16 || res.status() == 405u16 || res.status() >= 500u16 {
+                report.failures.push("public GET ${ep.path} returned unexpected status ${res.status()}")
+            }
+        }
+    }
+    report
+}
+
+priv fn has_required_non_path_input(ep: http.EndpointContract) -> bool {
+    for p in ep.params {
+        if !(p.location is .Path) && p.required {
+            return true
+        }
+    }
+    false
+}
