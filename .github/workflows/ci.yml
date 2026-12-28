@@ -54,3 +54,6 @@ jobs:
 
       - name: Run benchmarks and verify golden checksums
         run: ./scripts/bench.sh
+
+      - name: Verify external consumer dependency graph
+        run: ./scripts/smoke-consumer.sh
