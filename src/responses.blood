@@ -1,0 +1,108 @@
+namespace bloodyfast
+
+priv fn valid_redirect_status(status: u16) -> u16 {
+    match status {
+        301u16 | 302u16 | 303u16 | 307u16 | 308u16 => status,
+        _ => 307u16,
+    }
+}
+
+pub fn redirect(url: str, status: u16 = 307u16) -> http.Response {
+    http.Response.empty(valid_redirect_status(status)).with_header("Location", url)
+}
+
+pub fn redirect_see_other(url: str) -> http.Response {
+    redirect(url, 303u16)
+}
+
+pub fn redirect_permanent(url: str) -> http.Response {
+    redirect(url, 308u16)
+}
+
+@derive(Eq, Show)
+pub enum HttpError {
+    BadRequest { detail: str },
+    Unauthorized { detail: str },
+    Forbidden { detail: str },
+    NotFound { detail: str },
+    Conflict { detail: str },
+    TooManyRequests { detail: str },
+    Internal { detail: str },
+    Custom { status: u16, detail: str },
+}
+
+pub fn HttpError.status_code(err: HttpError) -> u16 {
+    match err {
+        .BadRequest { .. } => 400u16,
+        .Unauthorized { .. } => 401u16,
+        .Forbidden { .. } => 403u16,
+        .NotFound { .. } => 404u16,
+        .Conflict { .. } => 409u16,
+        .TooManyRequests { .. } => 429u16,
+        .Internal { .. } => 500u16,
+        .Custom { status, .. } => status,
+    }
+}
+
+pub fn HttpError.detail_text(err: HttpError) -> str {
+    match err {
+        .BadRequest { detail }
+        | .Unauthorized { detail }
+        | .Forbidden { detail }
+        | .NotFound { detail }
+        | .Conflict { detail }
+        | .TooManyRequests { detail }
+        | .Internal { detail }
+        | .Custom { detail, .. } => detail.clone(),
+    }
+}
+
+pub fn HttpError.into_response(move err: HttpError) -> http.Response {
+    let status: u16 = err.status_code()
+    let detail: str = err.detail_text()
+    http.problem(status, detail)
+}
+
+impl http.Status for HttpError {
+    fn status(err: Self) -> u16 {
+        err.status_code()
+    }
+}
+
+impl http.Problem for HttpError {
+    fn into_problem(move value: Self) -> http.ProblemDetails {
+        let code: u16 = value.status_code()
+        let title: str = http.reason(code)
+        http.ProblemDetails {
+            title: if title.len() > 0u64 { title } else { "HTTP Error" },
+            status: .Some(code),
+            detail: value.detail_text(),
+        }
+    }
+}
+
+impl http.IntoResponse for HttpError {
+    fn into_response(move value: Self) -> http.Response {
+        HttpError.into_response(move value)
+    }
+}
+
+pub fn bad_request(detail: str) -> http.Response {
+    http.problem(400u16, detail)
+}
+
+pub fn not_found(detail: str) -> http.Response {
+    http.problem(404u16, detail)
+}
+
+pub fn conflict(detail: str) -> http.Response {
+    http.problem(409u16, detail)
+}
+
+pub fn too_many_requests(detail: str) -> http.Response {
+    http.problem(429u16, detail)
+}
+
+pub fn internal_error(detail: str) -> http.Response {
+    http.problem(500u16, detail)
+}
