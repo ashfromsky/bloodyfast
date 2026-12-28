@@ -1,0 +1,83 @@
+namespace crud_bloodyfast
+
+test "crud_bloodyfast smoke test covers full parity contract" {
+    let store = ItemStore.new()
+    defer store.close()
+    let app = build_app()
+    provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
+        provide { bloodyfast.App(move app) } {
+            let anon = bloodyfast.TestClient.new()
+            let authed = anon.with_bearer("secret-token")
+
+            let health = anon.get("/health").assert_status(200u16).assert_contains("\"status\":\"ok\"")
+            assert health.text() == "{\"status\":\"ok\"}"
+
+            let list = anon.get("/items").assert_status(200u16)
+            let initial: Vec<Item> = list.json<Vec<Item>>()?
+            assert initial.len() == 2u64
+            assert initial[0u64].id == 1u64
+            assert initial[1u64].id == 2u64
+
+            let first = anon.get("/items/1").assert_status(200u16)
+            assert first.json<Item>()?.name == "Widget"
+            let _ = anon.get("/items/99999").assert_problem(404u16)
+
+            let payload = ItemInput { name: "Doohickey", price: 1500i64 }
+            let unauth = anon.post_json<ItemInput>("/items", payload).assert_problem(401u16)
+            assert unauth.header("WWW-Authenticate") == .Some("Bearer")
+
+            let bad_token = anon.with_bearer("wrong").post_json<ItemInput>("/items", payload).assert_problem(401u16)
+            assert bad_token.header("WWW-Authenticate") == .Some("Bearer")
+
+            let bad_input = ItemInput { name: "", price: 0i64 }
+            let _ = authed.post_json<ItemInput>("/items", bad_input)
+                .assert_problem(422u16)
+                .assert_validation_field("name")
+                .assert_validation_field("price")
+
+            let created = authed.post_json<ItemInput>("/items", payload).assert_status(201u16)
+            let created_item: Item = created.json<Item>()?
+            assert created_item.id == 3u64
+            assert created_item.in_stock
+
+            let default_res = authed.send(
+                http.TestReq.post("/items")
+                    .body_json("{\"name\":\"DefaultStock\",\"price\":500}"),
+            ).assert_status(201u16)
+            let default_item: Item = default_res.json<Item>()?
+            assert default_item.id == 4u64
+            assert default_item.in_stock
+            let _ = authed.delete("/items/4").assert_status(204u16)
+
+            let updated_payload = ItemInput { name: "Updated", price: 2000i64, in_stock: false }
+            let updated = authed.put_json<ItemInput>("/items/3", updated_payload).assert_status(200u16)
+            let updated_item: Item = updated.json<Item>()?
+            assert updated_item.name == "Updated"
+            assert updated_item.price == 2000i64
+            assert !updated_item.in_stock
+
+            let _ = authed.put_json<ItemInput>("/items/99999", updated_payload).assert_problem(404u16)
+            let _ = anon.delete("/items/3").assert_problem(401u16)
+            let _ = authed.delete("/items/3").assert_status(204u16)
+            let _ = anon.get("/items/3").assert_problem(404u16)
+            let _ = authed.delete("/items/3").assert_problem(404u16)
+
+            let preflight = anon
+                .with_header("Origin", "https://example.com")
+                .with_header("Access-Control-Request-Method", "POST")
+                .with_header("Access-Control-Request-Headers", "Authorization, Content-Type")
+                .options("/items")
+                .assert_status(204u16)
+            assert preflight.header("Access-Control-Allow-Origin") == .Some("*")
+
+            let spec = anon.get("/openapi.json").assert_status(200u16)
+                .assert_contains("securitySchemes")
+                .assert_contains("BearerAuth")
+                .assert_contains("/items/{id}")
+            assert spec.header("Access-Control-Allow-Origin") == .Some("*")
+
+            let docs = anon.get("/docs").assert_status(200u16).assert_contains("swagger")
+            assert (docs.header("content-type") ?? "").contains("text/html")
+        }
+    }
+}
