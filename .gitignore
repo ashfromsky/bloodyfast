@@ -10,6 +10,8 @@ std-store/
 /dist/
 /out/
 /target/
+bench/crud/axum/target/
+bench/crud/fastapi/.venv/
 /scratch/
 *.ll
 *.bc
