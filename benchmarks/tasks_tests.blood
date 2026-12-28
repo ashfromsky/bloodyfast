@@ -166,3 +166,31 @@ test "task 06: Validation422 normalizes param/body errors and Validator emits mu
         }
     }
 }
+
+test "task 10: security schemes and Bearer/ApiKey extractors enforce 401 and emit OpenAPI securitySchemes" {
+    let app = build_security_bench_app()
+    provide { SecurityBenchApiLive, SecurityBenchApi.Http.App } {
+        provide { bloodyfast.App(move app) } {
+            let client = bloodyfast.TestClient.new()
+            let denied = client.get("/me").assert_problem(401u16)
+            assert denied.header("WWW-Authenticate") == .Some("Bearer")
+
+            let bearer_res = client.with_bearer("jwt-1").get("/me").assert_status(200u16)
+            assert bearer_res.text() == "bearer:jwt-1"
+
+            let key_res = client.with_header("X-API-Key", "key-1").get("/me").assert_status(200u16)
+            assert key_res.text() == "key:key-1"
+
+            let pub_res = client.get("/public").assert_status(200u16)
+            assert pub_res.text() == "ok"
+
+            let spec = std.json.Value.parse(client.get("/openapi.json").assert_status(200u16).text())?
+            let schemes = obj_get(obj_get(spec, "components"), "securitySchemes")
+            assert obj_get(obj_get(schemes, "BearerAuth"), "scheme").as_str() == .Some("bearer")
+            assert obj_get(obj_get(schemes, "ApiKeyAuth"), "name").as_str() == .Some("X-API-Key")
+            let paths = obj_get(spec, "paths")
+            assert obj_get(obj_get(obj_get(paths, "/me"), "get"), "security").len() == 2
+            assert obj_get(obj_get(obj_get(paths, "/public"), "get"), "security").is_null()
+        }
+    }
+}

@@ -69,10 +69,68 @@ priv fn push_param_obj(
     out.push(std.json.ObjectBuilder.finish(move po))
 }
 
+priv fn upsert_security_scheme(mut list: Vec<NamedSecurityScheme>, name: str, move scheme: SecurityScheme) {
+    for i in 0..list.len() {
+        if list[i].name == name {
+            list[i].scheme = move scheme
+            return
+        }
+    }
+    list.push(NamedSecurityScheme { name: name.clone(), scheme })
+}
+
+priv fn api_key_in_name(loc: ApiKeyIn) -> str {
+    match loc {
+        .Header => "header",
+        .Query => "query",
+        .Cookie => "cookie",
+    }
+}
+
+priv fn build_security_schemes(schemes: Vec<NamedSecurityScheme>) -> std.json.Value {
+    let out = std.json.object()
+    for entry in schemes {
+        let so = std.json.object()
+        match entry.scheme {
+            .HttpBearer { bearer_format, description } => {
+                so.push("type", json_str("http"))
+                so.push("scheme", json_str("bearer"))
+                if bearer_format.len() > 0 {
+                    so.push("bearerFormat", json_str(bearer_format))
+                }
+                if description.len() > 0 {
+                    so.push("description", json_str(description))
+                }
+            },
+            .ApiKey { name, location, description } => {
+                so.push("type", json_str("apiKey"))
+                so.push("name", json_str(name))
+                so.push("in", json_str(api_key_in_name(location)))
+                if description.len() > 0 {
+                    so.push("description", json_str(description))
+                }
+            },
+        }
+        out.push(entry.name, std.json.ObjectBuilder.finish(move so))
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn build_operation_security(schemes: Vec<NamedSecurityScheme>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for entry in schemes {
+        let req = std.json.object()
+        req.push(entry.name, .List { items: std.buf.new<std.json.Value>() })
+        items.push(std.json.ObjectBuilder.finish(move req))
+    }
+    .List { items }
+}
+
 priv fn build_operation(
     svc_name: str,
     ep: http.EndpointContract,
     registry: SchemaRegistry,
+    security_schemes: Vec<NamedSecurityScheme>,
     include_problem: bool,
     mut used_problem: bool,
     mut used_validation: bool,
@@ -154,6 +212,13 @@ priv fn build_operation(
     if include_problem && has_inputs {
         used_validation = true
         responses.push("422", build_problem_ref_response("Validation Error", "ValidationProblem"))
+    }
+    if security_schemes.len() > 0 && !ep.is_public {
+        op.push("security", build_operation_security(security_schemes))
+        if include_problem {
+            used_problem = true
+            responses.push("401", build_problem_ref_response("Unauthorized", "ProblemDetails"))
+        }
     }
     if include_problem && ep.errors.len() > 0 {
         used_problem = true

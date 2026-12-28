@@ -183,3 +183,40 @@ pub fn reference_fastapi() -> bloodyfast.FastApi {
 pub fn build_reference_app() -> bloodyfast.BuiltDocs {
     reference_fastapi().build()
 }
+
+@derive(http.Api)
+@http.Api(description: "Auth-protected operations")
+pub service SecurityBenchApi {
+    @http.get(path: "/me")
+    @http.request(req)
+    fn me(req: http.Request) -> http.Response
+
+    @http.get(path: "/public", public: true)
+    fn status() -> str
+}
+
+pub layer SecurityBenchApiLive: SecurityBenchApi {
+    fn me(req: http.Request) -> http.Response {
+        if bloodyfast.extract_bearer(req) is .Some(tok) {
+            return http.Response.ok("bearer:${tok}")
+        }
+        if bloodyfast.extract_api_key(req, "X-API-Key", .Header) is .Some(key) {
+            return http.Response.ok("key:${key}")
+        }
+        bloodyfast.unauthorized_bearer("Not authenticated")
+    }
+
+    fn status() -> str {
+        "ok"
+    }
+}
+
+pub fn build_security_bench_app() -> bloodyfast.BuiltDocs {
+    bloodyfast.FastApi {
+        openapi: bloodyfast.OpenApiConfig { title: "Security Bench API", version: "0.1.0" },
+    }
+        .include_router(SecurityBenchApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .with_api_key_auth("ApiKeyAuth", "X-API-Key")
+        .build()
+}

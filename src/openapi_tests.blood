@@ -238,3 +238,83 @@ test "openapi: resolves containers, raw body, text response, and escapes JSON Po
 
     assert must_obj_get(must_obj_get(must_obj_get(parsed, "components"), "schemas"), "pkg/Model~1").is_object()
 }
+
+@derive(http.Api)
+priv service SecuredOpenApiService {
+    @http.get(path: "/private")
+    fn get_private() -> str
+
+    @http.get(path: "/public", public: true)
+    fn get_public() -> str
+}
+
+test "openapi: emits components.securitySchemes and applies security only to non-public operations" {
+    let doc = ApiDoc.new(OpenApiConfig { title: "Secured API" })
+        .with_contract(SecuredOpenApiService.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .with_api_key_auth("ApiKeyAuth", "X-API-Key")
+        .with_security_scheme(
+            "QueryKeyAuth",
+            SecurityScheme.ApiKey { name: "api_key", location: .Query, description: "Query token" },
+        )
+
+    let parsed = std.json.Value.parse(doc.to_json())?
+    let components = must_obj_get(parsed, "components")
+    let schemes = must_obj_get(components, "securitySchemes")
+
+    let bearer = must_obj_get(schemes, "BearerAuth")
+    assert must_obj_get(bearer, "type").as_str() == .Some("http")
+    assert must_obj_get(bearer, "scheme").as_str() == .Some("bearer")
+    assert must_obj_get(bearer, "bearerFormat").as_str() == .Some("JWT")
+    assert must_obj_get(bearer, "description").is_null()
+
+    let hdr = must_obj_get(schemes, "ApiKeyAuth")
+    assert must_obj_get(hdr, "type").as_str() == .Some("apiKey")
+    assert must_obj_get(hdr, "name").as_str() == .Some("X-API-Key")
+    assert must_obj_get(hdr, "in").as_str() == .Some("header")
+
+    let qry = must_obj_get(schemes, "QueryKeyAuth")
+    assert must_obj_get(qry, "type").as_str() == .Some("apiKey")
+    assert must_obj_get(qry, "name").as_str() == .Some("api_key")
+    assert must_obj_get(qry, "in").as_str() == .Some("query")
+    assert must_obj_get(qry, "description").as_str() == .Some("Query token")
+
+    let paths = must_obj_get(parsed, "paths")
+    let priv_op = must_obj_get(must_obj_get(paths, "/private"), "get")
+    let sec = must_obj_get(priv_op, "security")
+    assert sec.len() == 3
+    assert must_obj_get(sec.at(0)?, "BearerAuth").len() == 0
+    assert must_obj_get(sec.at(1)?, "ApiKeyAuth").len() == 0
+    assert must_obj_get(sec.at(2)?, "QueryKeyAuth").len() == 0
+    let priv_401 = must_obj_get(must_obj_get(priv_op, "responses"), "401")
+    let priv_401_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(priv_401, "content"), "application/problem+json"), "schema"),
+        "$$ref",
+    )
+    assert priv_401_ref.as_str() == .Some("#/components/schemas/ProblemDetails")
+    assert must_obj_get(must_obj_get(components, "schemas"), "ProblemDetails").is_object()
+
+    let pub_op = must_obj_get(must_obj_get(paths, "/public"), "get")
+    assert must_obj_get(pub_op, "security").is_null()
+    assert must_obj_get(must_obj_get(pub_op, "responses"), "401").is_null()
+
+    let app_doc = std.json.Value.parse(
+        FastApi {
+            openapi: OpenApiConfig {
+                title: "Facade API",
+                security_schemes: [
+                    NamedSecurityScheme {
+                        name: "CookieKey",
+                        scheme: SecurityScheme.ApiKey { name: "sid", location: .Cookie, description: "" },
+                    },
+                ],
+            },
+        }
+            .include_router(SecuredOpenApiService.Http.contract())
+            .with_bearer_auth("BearerAuth")
+            .openapi(),
+    )?
+    let app_schemes = must_obj_get(must_obj_get(app_doc, "components"), "securitySchemes")
+    assert must_obj_get(must_obj_get(app_schemes, "CookieKey"), "in").as_str() == .Some("cookie")
+    assert must_obj_get(must_obj_get(app_schemes, "BearerAuth"), "bearerFormat").as_str() == .Some("JWT")
+}

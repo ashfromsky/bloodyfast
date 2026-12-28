@@ -23,6 +23,7 @@ pub struct OpenApiConfig {
     pub description: str = "",
     pub servers: Vec<OpenApiServer> = [],
     pub tags: Vec<OpenApiTag> = [],
+    pub security_schemes: Vec<NamedSecurityScheme> = [],
     pub include_problem_response: bool = true,
 }
 
@@ -54,6 +55,22 @@ pub fn ApiDoc.with_schema<T: std.JsonSchema>(move doc: ApiDoc, name: str) -> Api
 pub fn ApiDoc.with_raw_schema(move doc: ApiDoc, name: str, move schema: std.json.Value) -> ApiDoc {
     doc.registry.register_schema(name, move schema)
     doc
+}
+
+pub fn ApiDoc.with_security_scheme(move doc: ApiDoc, name: str, move scheme: SecurityScheme) -> ApiDoc {
+    upsert_security_scheme(mut doc.config.security_schemes, name, move scheme)
+    doc
+}
+
+pub fn ApiDoc.with_bearer_auth(move doc: ApiDoc, name: str) -> ApiDoc {
+    doc.with_security_scheme(name, SecurityScheme.HttpBearer { bearer_format: "JWT", description: "" })
+}
+
+pub fn ApiDoc.with_api_key_auth(move doc: ApiDoc, name: str, header_name: str) -> ApiDoc {
+    doc.with_security_scheme(
+        name,
+        SecurityScheme.ApiKey { name: header_name.clone(), location: .Header, description: "" },
+    )
 }
 
 /// Builds the full OpenAPI `3.1.0` document as a [[std.json.Value]].
@@ -106,6 +123,7 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
                         svc_name,
                         ep,
                         doc.registry,
+                        doc.config.security_schemes,
                         doc.config.include_problem_response,
                         mut used_problem,
                         mut used_validation,
@@ -118,25 +136,31 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
     }
     doc_obj.push("paths", std.json.ObjectBuilder.finish(move paths))
 
-    let has_components: bool = doc.registry.len() > 0 || used_problem || used_validation
-    if has_components {
-        let schemas = std.json.object()
-        for i in 0..doc.registry.names.len() {
-            schemas.push(doc.registry.names[i], doc.registry.schemas[i].clone())
-        }
-        if used_problem && !doc.registry.has("ProblemDetails") {
-            schemas.push("ProblemDetails", problem_details_schema())
-        }
-        if used_validation {
-            if !doc.registry.has("ValidationError") {
-                schemas.push("ValidationError", ValidationError.json_schema())
-            }
-            if !doc.registry.has("ValidationProblem") {
-                schemas.push("ValidationProblem", validation_problem_schema_with(schema_ref("ValidationError")))
-            }
-        }
+    let has_schemas: bool = doc.registry.len() > 0 || used_problem || used_validation
+    let has_security: bool = doc.config.security_schemes.len() > 0
+    if has_schemas || has_security {
         let components = std.json.object()
-        components.push("schemas", std.json.ObjectBuilder.finish(move schemas))
+        if has_schemas {
+            let schemas = std.json.object()
+            for i in 0..doc.registry.names.len() {
+                schemas.push(doc.registry.names[i], doc.registry.schemas[i].clone())
+            }
+            if used_problem && !doc.registry.has("ProblemDetails") {
+                schemas.push("ProblemDetails", problem_details_schema())
+            }
+            if used_validation {
+                if !doc.registry.has("ValidationError") {
+                    schemas.push("ValidationError", ValidationError.json_schema())
+                }
+                if !doc.registry.has("ValidationProblem") {
+                    schemas.push("ValidationProblem", validation_problem_schema_with(schema_ref("ValidationError")))
+                }
+            }
+            components.push("schemas", std.json.ObjectBuilder.finish(move schemas))
+        }
+        if has_security {
+            components.push("securitySchemes", build_security_schemes(doc.config.security_schemes))
+        }
         doc_obj.push("components", std.json.ObjectBuilder.finish(move components))
     }
 
