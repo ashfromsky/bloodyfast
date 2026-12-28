@@ -4,22 +4,31 @@ namespace bloodyfast
 priv const ROUTE_OPENAPI_ID: u32 = std.u32.MAX - 1u32
 priv const ROUTE_DOCS_ID: u32 = std.u32.MAX - 2u32
 priv const ROUTE_REDOC_ID: u32 = std.u32.MAX - 3u32
+priv const ROUTE_HEALTH_ID: u32 = std.u32.MAX - 4u32
 
 /// FastAPI-style application descriptor combining OpenAPI metadata, docs UI settings,
-/// registered `@derive(http.Api)` contracts, and component schemas.
+/// optional middleware policies, registered `@derive(http.Api)` contracts, and component schemas.
 pub struct FastApi {
     pub openapi: OpenApiConfig = OpenApiConfig { title: "BloodyFast", version: "0.1.0" },
     pub openapi_url: Option<str> = .Some("/openapi.json"),
     pub docs: DocsConfig = DocsConfig {},
+    pub cors: Option<http.CorsConfig> = .None,
+    pub error_policy: Option<http.ProblemPolicy> = .None,
+    pub validation_422: bool = false,
+    pub health_url: Option<str> = .None,
     pub contracts: Vec<http.ApiContract> = [],
     pub registry: SchemaRegistry = SchemaRegistry.new(),
 }
 
-/// Pre-rendered OpenAPI JSON and documentation HTML pages served by [[App]].
+/// Pre-rendered OpenAPI JSON, documentation HTML pages, and middleware settings served by [[App]].
 pub struct BuiltDocs {
     pub openapi_url: Option<str>,
     pub docs_url: Option<str>,
     pub redoc_url: Option<str>,
+    pub health_url: Option<str> = .None,
+    pub cors: Option<http.CorsConfig> = .None,
+    pub error_policy: Option<http.ProblemPolicy> = .None,
+    pub validation_422: bool = false,
     pub openapi_json: str,
     pub docs_html: str,
     pub redoc_html: str,
@@ -28,6 +37,30 @@ pub struct BuiltDocs {
 /// Appends a `@derive(http.Api)` service contract to `app` (FastAPI `include_router` counterpart).
 pub fn FastApi.include_router(move app: FastApi, move contract: http.ApiContract) -> FastApi {
     app.contracts.push(move contract)
+    app
+}
+
+/// Enables CORS preflight handling and response headers inside [[App]].
+pub fn FastApi.with_cors(move app: FastApi, cfg: http.CorsConfig) -> FastApi {
+    app.cors = .Some(clone_cors_config(cfg))
+    app
+}
+
+/// Enables RFC 9457 error normalization inside [[App]] using `policy`.
+pub fn FastApi.with_error_format(move app: FastApi, policy: http.ProblemPolicy) -> FastApi {
+    app.error_policy = .Some(policy)
+    app
+}
+
+/// Enables `422` [[ValidationProblem]] normalization for parameter and JSON body errors inside [[App]].
+pub fn FastApi.with_validation_422(move app: FastApi) -> FastApi {
+    app.validation_422 = true
+    app
+}
+
+/// Registers a built-in `GET <path>` health endpoint returning `200 {"status":"ok"}`.
+pub fn FastApi.with_health(move app: FastApi, path: str) -> FastApi {
+    app.health_url = .Some(path.clone())
     app
 }
 
@@ -107,6 +140,7 @@ pub fn FastApi.build(app: FastApi) -> BuiltDocs {
     let openapi_url: Option<str> = non_empty_opt(app.openapi_url)
     let docs_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.docs_url) } else { .None }
     let redoc_url: Option<str> = if openapi_url is .Some(_) { non_empty_opt(app.docs.redoc_url) } else { .None }
+    let health_url: Option<str> = non_empty_opt(app.health_url)
     let openapi_json: str = if openapi_url is .Some(_) { app.openapi() } else { "" }
     let docs_html_str: str = if docs_url is .Some(_) { app.render_docs_html().into_str() } else { "" }
     let redoc_html_str: str = if redoc_url is .Some(_) { app.render_redoc_html().into_str() } else { "" }
@@ -114,13 +148,18 @@ pub fn FastApi.build(app: FastApi) -> BuiltDocs {
         openapi_url,
         docs_url,
         redoc_url,
+        health_url,
+        cors: clone_opt_cors(app.cors),
+        error_policy: app.error_policy,
+        validation_422: app.validation_422,
         openapi_json,
         docs_html: docs_html_str,
         redoc_html: redoc_html_str,
     }
 }
 
-/// Wrapping `http.App` layer serving `/openapi.json`, `/docs`, and `/redoc` alongside inner routes.
+/// Wrapping `http.App` layer running configured error formatting, CORS, `Validation422`,
+/// built-in docs/health routes, and the inner `http.App` in one flat layer.
 pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut b)?
@@ -133,24 +172,48 @@ pub layer App(move docs: BuiltDocs): http.App needs { http.App } {
         if docs.redoc_url is .Some(url) {
             b.add(http.Method.Get, url, ROUTE_REDOC_ID)?
         }
+        if docs.health_url is .Some(url) {
+            b.add(http.Method.Get, url, ROUTE_HEALTH_ID)?
+        }
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if req.route_id() == ROUTE_OPENAPI_ID && req.match_status == 200u16 {
-            return http.Response {
+        if docs.cors is .Some(cfg) {
+            if req.cors_preflight(cfg) is .Some(preflight) {
+                return preflight
+            }
+        }
+        let res: http.Response = if req.route_id() == ROUTE_OPENAPI_ID && req.match_status == 200u16 {
+            http.Response {
                 status: 200u16,
                 content_type: "application/json",
                 headers: "",
                 body: http.Body.Text(docs.openapi_json.clone()),
             }
+        } else if req.route_id() == ROUTE_DOCS_ID && req.match_status == 200u16 {
+            http.Response.html(200u16, html.Html.raw_trusted(docs.docs_html.clone()))
+        } else if req.route_id() == ROUTE_REDOC_ID && req.match_status == 200u16 {
+            http.Response.html(200u16, html.Html.raw_trusted(docs.redoc_html.clone()))
+        } else if req.route_id() == ROUTE_HEALTH_ID && req.match_status == 200u16 {
+            http.Response {
+                status: 200u16,
+                content_type: "application/json",
+                headers: "",
+                body: http.Body.Text("{\"status\":\"ok\"}"),
+            }
+        } else {
+            http.App.handle(mut req)
         }
-        if req.route_id() == ROUTE_DOCS_ID && req.match_status == 200u16 {
-            return http.Response.html(200u16, html.Html.raw_trusted(docs.docs_html.clone()))
+        if docs.validation_422 {
+            res = normalize_validation_response(move res)
         }
-        if req.route_id() == ROUTE_REDOC_ID && req.match_status == 200u16 {
-            return http.Response.html(200u16, html.Html.raw_trusted(docs.redoc_html.clone()))
+        if docs.cors is .Some(cfg) {
+            req.apply_cors(mut res, cfg)
         }
-        http.App.handle(mut req)
+        if docs.error_policy is .Some(policy) {
+            res = normalize_error_response(move res, policy)
+        }
+        res
     }
 }
 
@@ -176,6 +239,27 @@ priv fn non_empty_opt(opt: Option<str>) -> Option<str> {
 priv fn clone_opt_json(opt: Option<std.json.Value>) -> Option<std.json.Value> {
     match opt {
         .Some(v) => .Some(v.clone()),
+        .None => .None,
+    }
+}
+
+priv fn clone_cors_config(cfg: http.CorsConfig) -> http.CorsConfig {
+    let allow_origins: Vec<str> = Vec.with_capacity(cfg.allow_origins.len())
+    for origin in cfg.allow_origins {
+        allow_origins.push(origin.clone())
+    }
+    http.CorsConfig {
+        allow_origins,
+        allow_methods: cfg.allow_methods.clone(),
+        allow_headers: cfg.allow_headers.clone(),
+        allow_credentials: cfg.allow_credentials,
+        max_age_secs: cfg.max_age_secs,
+    }
+}
+
+priv fn clone_opt_cors(opt: Option<http.CorsConfig>) -> Option<http.CorsConfig> {
+    match opt {
+        .Some(cfg) => .Some(clone_cors_config(cfg)),
         .None => .None,
     }
 }
