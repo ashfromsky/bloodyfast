@@ -61,19 +61,24 @@ Standalone pure generators in `src/docs.blood`: `swagger_ui_html(SwaggerUiConfig
 `FastApi` and `ApiDoc` both expose `.with_security_scheme(name, move scheme)`, `.with_bearer_auth(name)`, and `.with_api_key_auth(name, header_name)` backed by `OpenApiConfig.security_schemes`. Registered schemes are emitted under `components.securitySchemes`, and op-level `security` plus `401` (`$ref: "#/components/schemas/ProblemDetails"`) are added to every operation where `EndpointContract.is_public` is `false`.
 
 - **Types:** `ApiKeyIn` (`.Header`, `.Query`, `.Cookie`), `SecurityScheme` (`.HttpBearer { bearer_format, description }`, `.ApiKey { name, location, description }`), `NamedSecurityScheme { name, scheme }`.
-- **Extractors & `401` helpers:**
+- **Extractors, comparison & error helpers:**
   - `bloodyfast.extract_bearer(req: http.Request) -> Option<str>` (delegates to `http.Request.bearer` / `http.bearer_token`: ASCII case-insensitive `Bearer `, rejects empty tokens, whitespace, control bytes, DEL, and non-ASCII bytes)
   - `bloodyfast.unauthorized_bearer(detail: str) -> http.Response` (`401` RFC 9457 `ProblemDetails` with `WWW-Authenticate: Bearer`)
   - `bloodyfast.extract_api_key(req: http.Request, name: str, location: ApiKeyIn) -> Option<str>` (`.Header` via `http.api_key_header`, `.Query` via `http.parse_query_pairs`, `.Cookie` via `http.cookie_str_opt`; rejects empty/whitespace-only values)
   - `bloodyfast.unauthorized_api_key(detail: str) -> http.Response` (`401` RFC 9457 `ProblemDetails`)
+  - `bloodyfast.forbidden(detail: str) -> http.Response` (`403` RFC 9457 `ProblemDetails`)
+  - `bloodyfast.secure_eq(a: str, b: str) -> bool` (constant-time byte comparison via `std.crypto.ct_eq`)
+- **Guard layers (`AuthPolicy` + `BearerAuth` / `ApiKeyAuth`):**
+  - `AuthPolicy.protect_all()`, `AuthPolicy.from_contract(contract)`, `AuthPolicy.from_contracts(contracts)`, `.allow_public(method, pattern)`, `.is_public_request(req)` — fail-closed (every matched `200` route is protected unless listed as public; `HEAD` inherits public `GET`; unmatched `404`/`405` pass through unchanged).
+  - `bloodyfast.BearerAuth(expected_token, policy)` and `bloodyfast.ApiKeyAuth(name, location, expected_key, policy)` — place **inside** `bloodyfast.App(move docs)` so `/openapi.json`, `/docs`, `/redoc`, and `/health` stay served without needing manual `allow_public` entries (for custom DB/multi-key checks, build a custom `http.App` layer using `policy.is_public_request(req)` + `extract_*` + `secure_eq` + `unauthorized_*`/`forbidden`).
 
 ### Marking Public Routes
 
 `@http.get(path: "/", public: true)` (or `post`/`put`/`patch`/`delete`) sets `EndpointContract.is_public = true` in `pkg/http`, suppressing op-level `security` and `401` in OpenAPI.
 
-### Enforcing Bearer / API Key in Handlers or Layers
+### Custom Credential Verification
 
-Built-in `BearerAuth`/`ApiKeyAuth` `http.App` guard layers are not shipped yet; enforce credentials in a Rung 2 `http.App` layer or handler receiving `@http.request(req)` using `bloodyfast`'s helpers (native `http.Request.bearer`, `http.bearer_token`, `http.api_key_header`, and `http.request_header` remain usable directly underneath):
+For custom verifiers (e.g. multiple tokens, database lookup, or `403` role checks), enforce credentials in a Rung 2 `http.App` layer or handler receiving `@http.request(req)` using `bloodyfast`'s helpers (native `http.Request.bearer`, `http.bearer_token`, `http.api_key_header`, and `http.request_header` remain usable directly underneath):
 
 ```blood
 priv fn require_bearer(req: http.Request) -> Result<str, http.Response> {
