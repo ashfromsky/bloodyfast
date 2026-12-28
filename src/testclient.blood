@@ -1,0 +1,187 @@
+/// FastAPI-style in-memory HTTP test client wrapping `pkg/http`'s [[http.TestReq]] and [[http.call_req]].
+namespace bloodyfast
+
+/// Reusable zero-socket HTTP test client carrying default headers and optional bearer token.
+@derive(Eq, Show)
+pub struct TestClient {
+    priv headers: Vec<(str, str)> = [],
+    priv bearer: Option<str> = .None,
+}
+
+/// Wrapper around [[http.TestRes]] offering concise accessors and chainable assertions.
+@derive(Eq, Show)
+pub struct TestResponse {
+    pub inner: http.TestRes,
+}
+
+/// Creates a new [[TestClient]] with no default headers or bearer token.
+pub fn TestClient.new() -> TestClient {
+    TestClient {}
+}
+
+/// Returns a copy of `c` with `name: value` added (replacing any prior value for `name`).
+pub fn TestClient.with_header(c: TestClient, name: str, value: str) -> TestClient {
+    let next: TestClient = clone_client(c)
+    if name.eq_ignore_ascii_case("authorization") {
+        next.bearer = .None
+    }
+    let kept: Vec<(str, str)> = Vec.with_capacity(next.headers.len() + 1u64)
+    for pair in move next.headers {
+        if !pair.0.eq_ignore_ascii_case(name) {
+            kept.push(move pair)
+        }
+    }
+    kept.push((name.clone(), value.clone()))
+    next.headers = kept
+    next
+}
+
+/// Returns a copy of `c` configured to send `Authorization: Bearer <token>`.
+pub fn TestClient.with_bearer(c: TestClient, token: str) -> TestClient {
+    let next: TestClient = clone_client(c)
+    let kept: Vec<(str, str)> = Vec.with_capacity(next.headers.len())
+    for pair in move next.headers {
+        if !pair.0.eq_ignore_ascii_case("authorization") {
+            kept.push(move pair)
+        }
+    }
+    next.headers = kept
+    next.bearer = .Some(token.clone())
+    next
+}
+
+/// Sends `GET path` with `c`'s default headers and bearer token.
+pub fn TestClient.get(c: TestClient, path: str) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.get(path))
+}
+
+/// Sends `DELETE path` with `c`'s default headers and bearer token.
+pub fn TestClient.delete(c: TestClient, path: str) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.delete(path))
+}
+
+/// Sends `OPTIONS path` with `c`'s default headers and bearer token.
+pub fn TestClient.options(c: TestClient, path: str) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.options(path))
+}
+
+/// Sends `POST path` with JSON-encoded `body` and `Content-Type: application/json`.
+pub fn TestClient.post_json<T: std.Json>(c: TestClient, path: str, body: T) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.post(path).json<T>(body))
+}
+
+/// Sends `PUT path` with JSON-encoded `body` and `Content-Type: application/json`.
+pub fn TestClient.put_json<T: std.Json>(c: TestClient, path: str, body: T) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.put(path).json<T>(body))
+}
+
+/// Sends `PATCH path` with JSON-encoded `body` and `Content-Type: application/json`.
+pub fn TestClient.patch_json<T: std.Json>(c: TestClient, path: str, body: T) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.patch(path).json<T>(body))
+}
+
+/// Dispatches a custom [[http.TestReq]] after applying `c`'s default headers and bearer token.
+pub fn TestClient.send(c: TestClient, move req: http.TestReq) -> TestResponse needs { http.App } {
+    let built: http.TestReq = move req
+    for pair in c.headers {
+        built = built.header(pair.0, pair.1)
+    }
+    if c.bearer is .Some(tok) {
+        built = built.bearer(tok)
+    }
+    TestResponse { inner: http.call_req(built) }
+}
+
+/// HTTP status code of `r`.
+pub fn TestResponse.status(r: TestResponse) -> u16 {
+    r.inner.status
+}
+
+/// UTF-8 body text of `r` (empty string if the body is not valid UTF-8).
+pub fn TestResponse.text(r: TestResponse) -> str {
+    r.inner.body_text() ?? ""
+}
+
+/// First header value matching `name` (ASCII case-insensitive), or `None`.
+pub fn TestResponse.header(r: TestResponse, name: str) -> Option<str> {
+    match r.inner.header(name) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+/// Decodes `r`'s body as UTF-8 JSON into `T`.
+pub fn TestResponse.json<T: std.Json>(r: TestResponse) -> T fails { std.Malformed, std.json.Bad } {
+    r.inner.json<T>()?
+}
+
+/// Asserts that `r.status() == expected` and returns `r` for chaining.
+pub fn TestResponse.assert_status(move r: TestResponse, expected: u16) -> TestResponse {
+    assert r.inner.status == expected
+    r
+}
+
+/// Asserts that `r`'s UTF-8 body contains `substr` and returns `r` for chaining.
+pub fn TestResponse.assert_contains(move r: TestResponse, substr: str) -> TestResponse {
+    let body: str = r.inner.body_text() catch {
+        _ => {
+            assert false
+            return r
+        },
+    }
+    assert body.contains(substr)
+    r
+}
+
+/// Asserts that `r` is an RFC 9457 `application/problem+json` response with `expected_status`.
+pub fn TestResponse.assert_problem(move r: TestResponse, expected_status: u16) -> TestResponse {
+    assert r.inner.status == expected_status
+    let ct: str = r.header("content-type") ?? ""
+    assert is_problem_media_type(ct)
+    let p: http.ProblemDetails = r.inner.json<http.ProblemDetails>() catch {
+        _ => {
+            assert false
+            return r
+        },
+    }
+    assert p.status == .Some(expected_status)
+    r
+}
+
+/// Asserts that `r` is a `422` [[ValidationProblem]] containing an error targeting `field`
+/// (matching either a `loc` segment such as `"price"` or a dotted path such as `"body.price"`).
+pub fn TestResponse.assert_validation_field(move r: TestResponse, field: str) -> TestResponse {
+    assert r.inner.status == VALIDATION_STATUS
+    let vp: ValidationProblem = r.inner.json<ValidationProblem>() catch {
+        _ => {
+            assert false
+            return r
+        },
+    }
+    assert vp.problem.status == .Some(VALIDATION_STATUS)
+    let found: bool = false
+    for err in vp.errors {
+        if std.text.join(err.loc, ".") == field {
+            found = true
+        }
+        for seg in err.loc {
+            if seg == field {
+                found = true
+            }
+        }
+    }
+    assert found
+    r
+}
+
+priv fn clone_client(c: TestClient) -> TestClient {
+    let headers: Vec<(str, str)> = Vec.with_capacity(c.headers.len())
+    for pair in c.headers {
+        headers.push((pair.0.clone(), pair.1.clone()))
+    }
+    let bearer: Option<str> = match c.bearer {
+        .Some(tok) => .Some(tok.clone()),
+        .None => .None,
+    }
+    TestClient { headers, bearer }
+}
