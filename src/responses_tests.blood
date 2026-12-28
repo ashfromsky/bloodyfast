@@ -1,0 +1,73 @@
+namespace bloodyfast
+
+@derive(http.Api)
+priv service RespDemoApi {
+    @http.get(path: "/old", public: true)
+    fn old_route() -> http.Response
+
+    @http.get(path: "/fail/{code}", public: true)
+    fn fail_typed(code: u16) -> str fails { HttpError }
+}
+
+priv layer RespDemoApiLive: RespDemoApi {
+    fn old_route() -> http.Response {
+        redirect("/new", 302u16)
+    }
+
+    fn fail_typed(code: u16) -> str fails { HttpError } {
+        if code == 409u16 {
+            fail HttpError.Conflict { detail: "duplicate item" }
+        }
+        fail HttpError.Custom { status: code, detail: "custom failure" }
+    }
+}
+
+test "responses: redirect variants validate status and set Location header" {
+    let r_default = redirect("/next")
+    assert r_default.status == 307u16
+    assert r_default.header("Location") == .Some("/next")
+
+    let r_see = redirect_see_other("/done")
+    assert r_see.status == 303u16
+    assert r_see.header("Location") == .Some("/done")
+
+    let r_perm = redirect_permanent("/moved")
+    assert r_perm.status == 308u16
+    assert r_perm.header("Location") == .Some("/moved")
+
+    let r_fallback = redirect("/safe", 200u16)
+    assert r_fallback.status == 307u16
+    assert r_fallback.header("Location") == .Some("/safe")
+
+    let r_crlf = redirect("/ok\r\nX-Evil: 1")
+    assert r_crlf.header("Location") is .None
+}
+
+test "responses: HttpError implements Status, Problem, IntoResponse, and problem constructors" {
+    let bad = bad_request("bad field")
+    assert bad.status == 400u16 && bad.content_type == http.PROBLEM_MEDIA_TYPE
+    let nf = not_found("missing item")
+    assert nf.status == 404u16
+    let cf = conflict("already exists")
+    assert cf.status == 409u16
+    let rl = too_many_requests("slow down")
+    assert rl.status == 429u16
+    let ie = internal_error("oops")
+    assert ie.status == 500u16
+
+    let err = HttpError.Conflict { detail: "duplicate item" }
+    assert http.Status.status<HttpError>(err) == 409u16
+    let prob = http.Problem.into_problem<HttpError>(err.clone())
+    assert prob.status == .Some(409u16)
+    assert prob.detail == "duplicate item"
+    let res = http.IntoResponse.into_response<HttpError>(err)
+    assert res.status == 409u16 && res.content_type == http.PROBLEM_MEDIA_TYPE
+
+    provide { RespDemoApiLive, RespDemoApi.Http.App } {
+        let client = TestClient.new()
+        let redir = client.get("/old").assert_status(302u16).assert_header("Location", "/new")
+        assert redir.text() == ""
+        let _ = client.get("/fail/409").assert_problem(409u16)
+        let _ = client.get("/fail/418").assert_problem(418u16)
+    }
+}

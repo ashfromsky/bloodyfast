@@ -37,6 +37,19 @@ priv fn build_tags(cfg: OpenApiConfig, contracts: Vec<http.ApiContract>) -> Opti
         }
     }
 
+    for rule in cfg.operation_meta {
+        if rule.meta.tags is .Some(override_tags) {
+            for tag_name in override_tags {
+                if tag_name.len() > 0 && !names.contains(tag_name) {
+                    names.push(tag_name.clone())
+                    let to = std.json.object()
+                    to.push("name", json_str(tag_name))
+                    items.push(std.json.ObjectBuilder.finish(move to))
+                }
+            }
+        }
+    }
+
     if items.len() == 0 {
         .None
     } else {
@@ -116,6 +129,40 @@ priv fn build_security_schemes(schemes: Vec<NamedSecurityScheme>) -> std.json.Va
     std.json.ObjectBuilder.finish(move out)
 }
 
+priv fn upsert_operation_meta(mut rules: Vec<OperationMetaRule>, move target: OperationTarget, move meta: OperationMeta) {
+    for i in 0..rules.len() {
+        if rules[i].target == target {
+            rules[i].meta = move meta
+            return
+        }
+    }
+    rules.push(OperationMetaRule { target, meta })
+}
+
+priv fn find_operation_meta(rules: Vec<OperationMetaRule>, ep: http.EndpointContract) -> Option<OperationMeta> {
+    for rule in rules {
+        if rule.target is .Route { method, path } && method == ep.method && path == ep.path {
+            return .Some(rule.meta.clone())
+        }
+    }
+    for rule in rules {
+        if rule.target is .Operation { name } && name == ep.operation {
+            return .Some(rule.meta.clone())
+        }
+    }
+    .None
+}
+
+priv fn build_named_security(names: Vec<str>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for name in names {
+        let req = std.json.object()
+        req.push(name, .List { items: std.buf.new<std.json.Value>() })
+        items.push(std.json.ObjectBuilder.finish(move req))
+    }
+    .List { items }
+}
+
 priv fn build_operation_security(schemes: Vec<NamedSecurityScheme>) -> std.json.Value {
     let items = std.buf.new<std.json.Value>()
     for entry in schemes {
@@ -126,23 +173,94 @@ priv fn build_operation_security(schemes: Vec<NamedSecurityScheme>) -> std.json.
     .List { items }
 }
 
+priv fn has_extra_status(meta_opt: Option<OperationMeta>, target: u16) -> bool {
+    if meta_opt is .Some(m) {
+        for extra in m.extra_responses {
+            if extra.status == target {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn build_extra_response(
+    extra: ExtraResponse,
+    registry: SchemaRegistry,
+    mut used_problem: bool,
+    mut used_validation: bool,
+) -> std.json.Value {
+    let ro = std.json.object()
+    ro.push("description", json_str(extra.description))
+    if extra.schema_type is .Some(ty_name) {
+        let (media_type, schema) = if ty_name == "ProblemDetails" {
+            used_problem = true
+            (http.PROBLEM_MEDIA_TYPE, schema_ref("ProblemDetails"))
+        } else if ty_name == "ValidationProblem" {
+            used_validation = true
+            (http.PROBLEM_MEDIA_TYPE, schema_ref("ValidationProblem"))
+        } else {
+            ("application/json", resolve_type_schema(ty_name, registry, 0))
+        }
+        let mt_obj = std.json.object()
+        mt_obj.push("schema", schema)
+        let content = std.json.object()
+        content.push(media_type, std.json.ObjectBuilder.finish(move mt_obj))
+        ro.push("content", std.json.ObjectBuilder.finish(move content))
+    }
+    std.json.ObjectBuilder.finish(move ro)
+}
+
 priv fn build_operation(
     svc_name: str,
     ep: http.EndpointContract,
     registry: SchemaRegistry,
     security_schemes: Vec<NamedSecurityScheme>,
+    operation_meta: Vec<OperationMetaRule>,
     include_problem: bool,
     mut used_problem: bool,
     mut used_validation: bool,
 ) -> std.json.Value {
+    let meta_opt: Option<OperationMeta> = find_operation_meta(operation_meta, ep)
     let op = std.json.object()
     if ep.operation.len() > 0 {
         op.push("operationId", json_str(ep.operation))
     }
-    if ep.summary.len() > 0 {
-        op.push("summary", json_str(ep.summary))
+    let summary_text: str = match meta_opt {
+        .Some(m) => match m.summary {
+            .Some(s) => s.clone(),
+            .None => ep.summary.clone(),
+        },
+        .None => ep.summary.clone(),
     }
-    if svc_name.len() > 0 {
+    if summary_text.len() > 0 {
+        op.push("summary", json_str(summary_text))
+    }
+    if meta_opt is .Some(m) {
+        if m.description is .Some(desc) && desc.len() > 0 {
+            op.push("description", json_str(desc))
+        }
+        if m.deprecated {
+            op.push("deprecated", .Bool { value: true })
+        }
+    }
+    let has_override_tags: bool = match meta_opt {
+        .Some(m) => match m.tags {
+            .Some(t) => {
+                let tags = std.buf.new<std.json.Value>()
+                for tag_name in t {
+                    tags.push(json_str(tag_name))
+                }
+                if tags.len() > 0 {
+                    op.push("tags", .List { items: tags })
+                }
+                true
+            },
+            .None => false,
+        },
+        .None => false,
+    }
+    if !has_override_tags && svc_name.len() > 0 {
         let tags = std.buf.new<std.json.Value>()
         tags.push(json_str(svc_name))
         op.push("tags", .List { items: tags })
@@ -207,17 +325,49 @@ priv fn build_operation(
     let responses = std.json.object()
     let status_key: str = ""
     status_key.push_u64(ep.status.to_u64())
-    responses.push(status_key, build_success_response(ep.status, ep.response_type, registry))
+    let resp_type: str = match meta_opt {
+        .Some(m) => match m.response_type {
+            .Some(rt) => rt.clone(),
+            .None => ep.response_type.clone(),
+        },
+        .None => ep.response_type.clone(),
+    }
+    if !has_extra_status(meta_opt, ep.status) {
+        responses.push(status_key, build_success_response(ep.status, resp_type, registry))
+    }
 
-    if include_problem && has_inputs {
+    if include_problem && has_inputs && !has_extra_status(meta_opt, 422u16) {
         used_validation = true
         responses.push("422", build_problem_ref_response("Validation Error", "ValidationProblem"))
     }
-    if security_schemes.len() > 0 && !ep.is_public {
+    let has_security_override: bool = match meta_opt {
+        .Some(m) => match m.security {
+            .Some(sec_names) => {
+                if sec_names.len() > 0 {
+                    op.push("security", build_named_security(sec_names))
+                    if include_problem && !has_extra_status(meta_opt, 401u16) {
+                        used_problem = true
+                        responses.push("401", build_problem_ref_response("Unauthorized", "ProblemDetails"))
+                    }
+                }
+                true
+            },
+            .None => false,
+        },
+        .None => false,
+    }
+    if !has_security_override && security_schemes.len() > 0 && !ep.is_public {
         op.push("security", build_operation_security(security_schemes))
-        if include_problem {
+        if include_problem && !has_extra_status(meta_opt, 401u16) {
             used_problem = true
             responses.push("401", build_problem_ref_response("Unauthorized", "ProblemDetails"))
+        }
+    }
+    if meta_opt is .Some(m) {
+        for extra in m.extra_responses {
+            let extra_key: str = ""
+            extra_key.push_u64(extra.status.to_u64())
+            responses.push(extra_key, build_extra_response(extra, registry, mut used_problem, mut used_validation))
         }
     }
     if include_problem && ep.errors.len() > 0 {

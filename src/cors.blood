@@ -3,6 +3,14 @@ namespace bloodyfast
 
 priv const WILDCARD_CORS_HEADER: str = "Access-Control-Allow-Origin: *\r\n"
 
+/// Uncredentialed wildcard CORS policy allowing `Authorization` and `Content-Type` headers.
+pub fn cors_permissive() -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: ["*"],
+        allow_headers: "Authorization, Content-Type",
+    }
+}
+
 priv fn is_unconditional_wildcard_cors(cfg: http.CorsConfig) -> bool {
     !cfg.allow_credentials && cfg.allow_origins.len() > 0u64 && cfg.allow_origins[0u64] == "*"
 }

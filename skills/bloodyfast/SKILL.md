@@ -13,28 +13,52 @@ FastAPI-style API layer over Blood's `pkg/http`, `std.Json`, `std.JsonSchema`, `
 2. **No invented APIs:** Verify every `bloodyfast` symbol against `src/` and every `http`/`std` signature with `blood show --sig <sym>` or `.reference/blood/`.
 3. **In-memory tests only:** Test routes and middleware via `bloodyfast.TestClient` (or `http.call_req` + `http.TestReq`, or `provide { ..., http.Call.Loopback }` for generated `*.Http.Client`). Do not open real sockets in unit tests.
 4. **Verify every change:** Run `blood check && blood test` after each change (repo CI gate: `./scripts/check.sh && ./scripts/bench.sh`).
-5. **Status of auth helpers on `main`:** `FastApi.with_bearer_auth`, `FastApi.with_api_key_auth`, `SecurityScheme`, `extract_bearer`, and `extract_api_key` are **not** on `main` yet (unmerged branch `feat/security-schemes`). Today, use native `http.Request.bearer`, `http.bearer_token`, and `http.api_key_header` from `pkg/http` — see [openapi-and-security.md](references/openapi-and-security.md).
+5. **Auth helpers on `main`:** `SecurityScheme`, `NamedSecurityScheme`, `ApiKeyIn`, `AuthPolicy`, `BearerAuth`, `ApiKeyAuth`, `secure_eq`, `forbidden`, `FastApi`/`ApiDoc` `.with_security_scheme`, `.with_bearer_auth`, `.with_api_key_auth`, `extract_bearer`, `unauthorized_bearer`, `extract_api_key`, and `unauthorized_api_key` live in `src/security.blood` and `src/app.blood` (see [openapi-and-security.md](references/openapi-and-security.md)).
 
 ## Dependencies (`package.blood` & `workspace.blood`)
 
-From `examples/package.blood` and `workspace.blood`:
+For an external app consuming the tagged release:
+
+```sh
+blood pkg add github:ashfromsky/bloodyfast@v0.1.0
+```
+
+Blood ignores `grants` inside fetched packages. When depending **only** on `bloodyfast`, include all four transitive grants (in `workspace.blood` if using a workspace, otherwise in standalone `package.blood`):
+
+```blood
+Package {
+    name: "my_api"
+    entry: "my_api.main"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "bloodyfast", source: .Git { url: "https://github.com/ashfromsky/bloodyfast.git", tag: "v0.1.0" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["bloodyfast", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bloodyfast", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["bloodyfast", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["bloodyfast", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+When using `http` directly (`@derive(http.Api)`, `http.CorsConfig`, `http.serve`), add `Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }` and root grants at `["http", ...]` instead (a direct `Dep` cannot also have a `Grant`). In this repo's workspace (`examples/package.blood` and `workspace.blood`):
 
 ```blood
 Package {
     name: "my_api"
     entry: "my_api.main"
     deps: [
-        Dep { name: "bloodyfast", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bloodyfast", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
 ```
 
-When using `http` in a workspace, include these grants (from `workspace.blood`):
-
 ```blood
 Workspace {
-    members: [".", "examples", "benchmarks"]
+    toolchain: "0.0.25"
+    members: [".", "examples", "benchmarks", "bench/crud/bloodyfast"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
@@ -43,7 +67,7 @@ Workspace {
 }
 ```
 
-Library `bloodyfast` itself declares `http` (`.Blood`, same caps) and `html` (`.Blood`).
+Library `bloodyfast` itself declares `caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]` and depends on `http` (`.Blood`, `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`) and `html` (`.Blood`).
 
 ## Minimal Service (Unified Stack)
 
@@ -149,22 +173,27 @@ test "hello_api routes and docs" {
 | File | Exported Symbols |
 | --- | --- |
 | `src/bloodyfast.blood` | `VERSION` (`"0.1.0"`) |
-| `src/app.blood` | `FastApi`, `BuiltDocs`, `App(move docs)`, `EmptyApp` |
+| `src/app.blood` | `FastApi` (`include_router_with_prefix`, `with_operation_meta`, `with_route_meta`, `with_health_openapi`, `with_llms_txt`, `with_defaults`), `BuiltDocs` (`duplicate`), `App(move docs)`, `EmptyApp` |
+| `src/llms.blood` | `render_llms_txt(doc)` |
+| `src/contract.blood` | `ContractReport`, `verify_openapi_contract`, `verify_contract` |
+| `src/serve.blood` | `ServeConfig` (`from_env`), `serve`, `serve_single`, `format_bind_url` |
 | `src/docs.blood` | `DocsUi` (`.Swagger`, `.Scalar`), `DocsConfig`, `SwaggerUiConfig`, `RedocConfig`, `ScalarConfig`, `swagger_ui_html`, `redoc_html`, `scalar_html`, `swagger_ui_default_parameters`, `html_safe_json`, `DEFAULT_*_URL` |
 | `src/swagger_theme.blood` | `SwaggerTheme` (`.BloodyFast`, `.Default`), `BLOODYFAST_SWAGGER_FONTS_URL` |
-| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ApiDoc`, `SchemaRegistry` |
+| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ExtraResponse`, `OperationMeta`, `OperationTarget`, `OperationMetaRule`, `prefix_contract`, `ApiDoc` (`with_contract_prefix`, `with_operation_meta`, `with_route_meta`, `with_security_scheme`, `with_bearer_auth`, `with_api_key_auth`), `SchemaRegistry` |
+| `src/security.blood` | `ApiKeyIn`, `SecurityScheme`, `NamedSecurityScheme`, `AuthPolicy`, `BearerAuth`, `ApiKeyAuth`, `secure_eq`, `forbidden`, `extract_bearer`, `unauthorized_bearer`, `extract_api_key`, `unauthorized_api_key` |
 | `src/validation.blood` | `VALIDATION_STATUS`, `VALIDATION_TITLE`, `ValidationError`, `ValidationProblem`, `Validator` |
 | `src/validation_layer.blood` | `Validation422`, `normalize_validation_response` |
-| `src/cors.blood` | `Cors(cfg)` |
+| `src/cors.blood` | `Cors(cfg)`, `cors_permissive()` |
 | `src/errors.blood` | `ErrorFormat(policy)` |
 | `src/logging.blood` | `RequestLog` |
-| `src/testclient.blood` | `TestClient`, `TestResponse` |
+| `src/responses.blood` | `redirect`, `redirect_see_other`, `redirect_permanent`, `HttpError`, `bad_request`, `not_found`, `conflict`, `too_many_requests`, `internal_error` |
+| `src/testclient.blood` | `TestClient` (`with_header`, `with_bearer`, `with_api_key`, `with_cookie`, `get`, `head`, `delete`, `options`, `post_json`, `put_json`, `patch_json`, `post_bytes`, `post_form`, `send`), `TestResponse` (`assert_status`, `assert_header`, `assert_contains`, `assert_json`, `assert_problem`, `assert_validation_field`) |
 
 ## Where to Read Next
 
 | Task | Read |
 | --- | --- |
 | CRUD handlers (`GET/POST/PUT/PATCH/DELETE`), status codes, `Validator`, `ValidationProblem`, `Validation422`, `where` refinements | [references/crud-and-validation.md](references/crud-and-validation.md) |
-| `SchemaRegistry`, `ApiDoc`, `/openapi.json`, Swagger UI / Scalar / ReDoc, `public: true`, native Bearer / API-Key auth and `401` | [references/openapi-and-security.md](references/openapi-and-security.md) |
+| `SchemaRegistry`, `ApiDoc`, `/openapi.json`, Swagger UI / Scalar / ReDoc, `public: true`, `SecurityScheme`, `extract_bearer` / `extract_api_key`, `401` | [references/openapi-and-security.md](references/openapi-and-security.md) |
 | Unified stack vs standalone `Cors` / `RequestLog` / `ErrorFormat` / `Validation422`, `TestClient` / `TestResponse`, fake `Clock` & `Log` in tests | [references/middleware-and-testing.md](references/middleware-and-testing.md) |
 | Blood syntax, ownership, effects, diagnostics, traps | `.agents/skills/blood/SKILL.md` and `blood guide` |

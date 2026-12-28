@@ -50,9 +50,44 @@ pub fn TestClient.with_bearer(c: TestClient, token: str) -> TestClient {
     next
 }
 
+/// Returns a copy of `c` configured to send an API key in header `header_name`.
+pub fn TestClient.with_api_key(c: TestClient, header_name: str, key: str) -> TestClient {
+    c.with_header(header_name, key)
+}
+
+/// Returns a copy of `c` with cookie `name=value` added or replaced in the `Cookie` header.
+pub fn TestClient.with_cookie(c: TestClient, name: str, value: str) -> TestClient {
+    let existing: str = ""
+    for pair in c.headers {
+        if pair.0.eq_ignore_ascii_case("cookie") {
+            existing = pair.1.clone()
+        }
+    }
+    let parts: Vec<str> = []
+    if existing.len() > 0u64 {
+        for raw in existing.split(";") {
+            let trimmed: str = raw.trim()
+            if trimmed.len() == 0u64 {
+                continue
+            }
+            let prefix: str = "${name}="
+            if !trimmed.starts_with(prefix) {
+                parts.push(trimmed)
+            }
+        }
+    }
+    parts.push("${name}=${value}")
+    c.with_header("Cookie", std.text.join(parts, "; "))
+}
+
 /// Sends `GET path` with `c`'s default headers and bearer token.
 pub fn TestClient.get(c: TestClient, path: str) -> TestResponse needs { http.App } {
     c.send(http.TestReq.get(path))
+}
+
+/// Sends `HEAD path` with `c`'s default headers and bearer token.
+pub fn TestClient.head(c: TestClient, path: str) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.head(path))
 }
 
 /// Sends `DELETE path` with `c`'s default headers and bearer token.
@@ -78,6 +113,25 @@ pub fn TestClient.put_json<T: std.Json>(c: TestClient, path: str, body: T) -> Te
 /// Sends `PATCH path` with JSON-encoded `body` and `Content-Type: application/json`.
 pub fn TestClient.patch_json<T: std.Json>(c: TestClient, path: str, body: T) -> TestResponse needs { http.App } {
     c.send(http.TestReq.patch(path).json<T>(body))
+}
+
+/// Sends `POST path` with raw `body` bytes and `content_type`.
+pub fn TestClient.post_bytes(
+    c: TestClient,
+    path: str,
+    body: [u8],
+    content_type: str = "application/octet-stream",
+) -> TestResponse needs { http.App } {
+    c.send(http.TestReq.post(path).body_bytes(body).header("Content-Type", content_type))
+}
+
+/// Sends `POST path` with URL-encoded form `body` and `Content-Type: application/x-www-form-urlencoded`.
+pub fn TestClient.post_form(c: TestClient, path: str, body: str) -> TestResponse needs { http.App } {
+    c.send(
+        http.TestReq.post(path)
+            .body_text(body)
+            .header("Content-Type", "application/x-www-form-urlencoded"),
+    )
 }
 
 /// Dispatches a custom [[http.TestReq]] after applying `c`'s default headers and bearer token.
@@ -118,6 +172,24 @@ pub fn TestResponse.json<T: std.Json>(r: TestResponse) -> T fails { std.Malforme
 /// Asserts that `r.status() == expected` and returns `r` for chaining.
 pub fn TestResponse.assert_status(move r: TestResponse, expected: u16) -> TestResponse {
     assert r.inner.status == expected
+    r
+}
+
+/// Asserts that header `name` (case-insensitive) equals `expected` and returns `r` for chaining.
+pub fn TestResponse.assert_header(move r: TestResponse, name: str, expected: str) -> TestResponse {
+    assert r.header(name) == .Some(expected.clone())
+    r
+}
+
+/// Asserts that `r`'s JSON body decodes to `expected` and returns `r` for chaining.
+pub fn TestResponse.assert_json<T: std.Json + std.Eq>(move r: TestResponse, expected: T) -> TestResponse {
+    let actual: T = r.inner.json<T>() catch {
+        _ => {
+            assert false
+            return r
+        },
+    }
+    assert actual == expected
     r
 }
 

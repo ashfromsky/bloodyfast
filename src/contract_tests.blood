@@ -1,0 +1,69 @@
+namespace bloodyfast
+
+@derive(http.Api)
+priv service ContractDemoApi {
+    @http.get(path: "/public", public: true)
+    fn open() -> str
+
+    @http.get(path: "/private")
+    fn secret() -> str
+}
+
+priv layer ContractDemoApiLive: ContractDemoApi {
+    fn open() -> str { "ok" }
+    fn secret() -> str { "secret" }
+}
+
+@derive(http.Api)
+priv service ExtraContractApi {
+    @http.get(path: "/other", public: true)
+    fn other() -> str
+}
+
+test "contract: verify_openapi_contract catches missing ops and bad JSON" {
+    let bad = verify_openapi_contract("{not-json", [ContractDemoApi.Http.contract()])
+    assert !bad.is_ok()
+
+    let built = FastApi {
+        openapi: OpenApiConfig { title: "Contract Demo", version: "1.0.0" },
+    }
+        .include_router(ContractDemoApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .build()
+    let ok = verify_openapi_contract(built.openapi_json, [ContractDemoApi.Http.contract()])
+    assert ok.is_ok()
+    assert ok.checked_openapi == 2u64
+
+    let missing = verify_openapi_contract(built.openapi_json, [ExtraContractApi.Http.contract()])
+    assert !missing.is_ok()
+    assert missing.failures.len() == 1u64
+}
+
+test "contract: verify_contract passes with BearerAuth and fails when protected route is unguarded" {
+    let policy = AuthPolicy.from_contract(ContractDemoApi.Http.contract())
+    let built_ok = FastApi {
+        openapi: OpenApiConfig { title: "Contract Demo", version: "1.0.0" },
+    }
+        .include_router(ContractDemoApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .build()
+    provide { ContractDemoApiLive, ContractDemoApi.Http.App, BearerAuth("tok", policy), App(move built_ok) } {
+        let report = verify_contract([ContractDemoApi.Http.contract()])
+        assert report.is_ok()
+        assert report.checked_openapi == 2u64
+        assert report.checked_routes == 2u64
+    }
+
+    let built_unguarded = FastApi {
+        openapi: OpenApiConfig { title: "Contract Demo", version: "1.0.0" },
+    }
+        .include_router(ContractDemoApi.Http.contract())
+        .with_bearer_auth("BearerAuth")
+        .build()
+    provide { ContractDemoApiLive, ContractDemoApi.Http.App, App(move built_unguarded) } {
+        let report = verify_contract([ContractDemoApi.Http.contract()])
+        assert !report.is_ok()
+        assert report.failures.len() == 1u64
+        assert report.failures[0].contains("/private")
+    }
+}

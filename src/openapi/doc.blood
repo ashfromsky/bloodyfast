@@ -15,6 +15,40 @@ pub struct OpenApiTag {
     pub description: str = "",
 }
 
+/// Extra documented HTTP response entry attached via [[OperationMeta]].
+@derive(Eq, Show)
+pub struct ExtraResponse {
+    pub status: u16,
+    pub description: str,
+    pub schema_type: Option<str> = .None,
+}
+
+/// Per-operation OpenAPI overrides applied on top of `http.EndpointContract`.
+@derive(Eq, Show)
+pub struct OperationMeta {
+    pub tags: Option<Vec<str>> = .None,
+    pub summary: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub deprecated: bool = false,
+    pub response_type: Option<str> = .None,
+    pub extra_responses: Vec<ExtraResponse> = [],
+    pub security: Option<Vec<str>> = .None,
+}
+
+/// Selector pairing [[OperationMeta]] with either an `operationId` or an exact `(method, path)`.
+@derive(Eq, Show)
+pub enum OperationTarget {
+    Operation { name: str },
+    Route { method: http.Method, path: str },
+}
+
+/// Named override rule pairing an [[OperationTarget]] with [[OperationMeta]].
+@derive(Eq, Show)
+pub struct OperationMetaRule {
+    pub target: OperationTarget,
+    pub meta: OperationMeta,
+}
+
 /// Top-level metadata and emission options for [[ApiDoc]].
 @derive(Eq, Show)
 pub struct OpenApiConfig {
@@ -24,7 +58,45 @@ pub struct OpenApiConfig {
     pub servers: Vec<OpenApiServer> = [],
     pub tags: Vec<OpenApiTag> = [],
     pub security_schemes: Vec<NamedSecurityScheme> = [],
+    pub operation_meta: Vec<OperationMetaRule> = [],
     pub include_problem_response: bool = true,
+}
+
+/// Returns `contract` with `prefix` joined onto `contract.prefix` and every endpoint path.
+pub fn prefix_contract(prefix: str, move contract: http.ApiContract) -> http.ApiContract {
+    let endpoints: Vec<http.EndpointContract> = Vec.with_capacity(contract.endpoints.len())
+    for ep in contract.endpoints {
+        let next = ep.clone()
+        next.path = join_route_path(prefix, ep.path)
+        endpoints.push(move next)
+    }
+    http.ApiContract {
+        name: contract.name.clone(),
+        prefix: join_route_path(prefix, contract.prefix),
+        summary: contract.summary.clone(),
+        endpoints,
+    }
+}
+
+priv fn join_route_path(prefix: str, path: str) -> str {
+    let plen: u64 = prefix.len()
+    if plen == 0u64 || (plen == 1u64 && prefix.byte(0u64) == '/') {
+        return path.clone()
+    }
+    let pend: u64 = if plen > 1u64 && prefix.byte(plen - 1u64) == '/' {
+        plen - 1u64
+    } else {
+        plen
+    }
+    let base: view str = prefix[0u64..pend]
+    if path.len() == 0u64 || (path.len() == 1u64 && path.byte(0u64) == '/') {
+        return base.to_owned()
+    }
+    if path.byte(0u64) == '/' {
+        "${base}${path}"
+    } else {
+        "${base}/${path}"
+    }
 }
 
 /// Builder combining [[OpenApiConfig]], one or more `http.ApiContract`s, and a [[SchemaRegistry]].
@@ -42,6 +114,24 @@ pub fn ApiDoc.new(move config: OpenApiConfig) -> ApiDoc {
 /// Appends a `@derive(http.Api)` service contract to `doc`.
 pub fn ApiDoc.with_contract(move doc: ApiDoc, move contract: http.ApiContract) -> ApiDoc {
     doc.contracts.push(move contract)
+    doc
+}
+
+/// Joins `prefix` onto `contract`'s endpoint paths and appends it to `doc`.
+pub fn ApiDoc.with_contract_prefix(move doc: ApiDoc, prefix: str, move contract: http.ApiContract) -> ApiDoc {
+    doc.contracts.push(prefix_contract(prefix, move contract))
+    doc
+}
+
+/// Registers per-operation OpenAPI overrides matched by `operationId`.
+pub fn ApiDoc.with_operation_meta(move doc: ApiDoc, operation: str, move meta: OperationMeta) -> ApiDoc {
+    upsert_operation_meta(mut doc.config.operation_meta, OperationTarget.Operation { name: operation.clone() }, move meta)
+    doc
+}
+
+/// Registers per-operation OpenAPI overrides matched by exact `(method, path)`.
+pub fn ApiDoc.with_route_meta(move doc: ApiDoc, method: http.Method, path: str, move meta: OperationMeta) -> ApiDoc {
+    upsert_operation_meta(mut doc.config.operation_meta, OperationTarget.Route { method, path: path.clone() }, move meta)
     doc
 }
 
@@ -124,6 +214,7 @@ pub fn ApiDoc.to_value(doc: ApiDoc) -> std.json.Value {
                         ep,
                         doc.registry,
                         doc.config.security_schemes,
+                        doc.config.operation_meta,
                         doc.config.include_problem_response,
                         mut used_problem,
                         mut used_validation,

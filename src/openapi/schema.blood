@@ -79,6 +79,30 @@ priv fn unwrap_generic(raw: str, prefix: str) -> Option<str> {
     .Some(s[start..end].trim())
 }
 
+priv fn unwrap_any_generic(raw: str, p1: str, p2: str) -> Option<str> {
+    if unwrap_generic(raw, p1) is .Some(inner) {
+        return .Some(inner)
+    }
+    unwrap_generic(raw, p2)
+}
+
+priv fn unwrap_map_args(raw: str) -> Option<str> {
+    let prefixes: [str; 6] = [
+        "Map<",
+        "std.Map<",
+        "SecureMap<",
+        "std.SecureMap<",
+        "OrderedMap<",
+        "std.OrderedMap<",
+    ]
+    for p in prefixes {
+        if unwrap_generic(raw, p) is .Some(inner) {
+            return .Some(inner)
+        }
+    }
+    .None
+}
+
 priv fn split_two_type_args(inner: str) -> Option<(str, str)> {
     let depth: u64 = 0
     for i in 0..inner.len() {
@@ -143,21 +167,23 @@ priv fn resolve_type_schema(raw: str, registry: SchemaRegistry, depth: u64) -> s
     if unwrap_generic(s, "Option<") is .Some(inner) {
         return make_nullable(resolve_type_schema(inner, registry, depth + 1))
     }
+    if unwrap_any_generic(s, "FieldPatch<", "std.FieldPatch<") is .Some(inner) {
+        return make_nullable(resolve_type_schema(inner, registry, depth + 1))
+    }
     if unwrap_generic(s, "Vec<") is .Some(inner) {
         let ob = std.json.object()
         ob.push("type", json_str("array"))
         ob.push("items", resolve_type_schema(inner, registry, depth + 1))
         return std.json.ObjectBuilder.finish(move ob)
     }
-    if unwrap_generic(s, "Map<") is .Some(args) {
-        if split_two_type_args(args) is .Some((_, val_ty)) {
-            let ob = std.json.object()
-            ob.push("type", json_str("object"))
-            ob.push("additionalProperties", resolve_type_schema(val_ty, registry, depth + 1))
-            return std.json.ObjectBuilder.finish(move ob)
-        }
+    if unwrap_any_generic(s, "Set<", "std.Set<") is .Some(inner) {
+        let ob = std.json.object()
+        ob.push("type", json_str("array"))
+        ob.push("items", resolve_type_schema(inner, registry, depth + 1))
+        ob.push("uniqueItems", .Bool { value: true })
+        return std.json.ObjectBuilder.finish(move ob)
     }
-    if unwrap_generic(s, "std.Map<") is .Some(args) {
+    if unwrap_map_args(s) is .Some(args) {
         if split_two_type_args(args) is .Some((_, val_ty)) {
             let ob = std.json.object()
             ob.push("type", json_str("object"))

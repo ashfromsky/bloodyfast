@@ -29,9 +29,9 @@ Execution order inside `bloodyfast.App(move docs)` (`src/app.blood`):
 
 1. `req.cors_preflight(cfg)` short-circuits `OPTIONS` preflight when `cors` is configured.
 2. Built-in `GET` routes (`openapi_url`, `docs_url`, `redoc_url`, `health_url` -> `200 {"status":"ok"}`) when `match_status == 200u16`, otherwise inner `http.App.handle(mut req)` (so `POST /health` falls through to `405`).
-3. `normalize_validation_response(move res)` when `validation_422` is `true`.
-4. `req.apply_cors(mut res, cfg)` when `cors` is configured.
-5. `normalize_error_response(move res, policy)` when `error_policy` is configured.
+3. `normalize_validation_response(move res)` when `res.status >= 400u16` and `validation_422` is `true`.
+4. `normalize_error_response(move res, policy)` when `res.status >= 400u16` and `error_policy` is configured.
+5. `apply_cors_fast(req, mut res, cfg, docs.wildcard_cors)` when `cors` is configured (so error and normalized responses also carry CORS headers).
 
 Use `bloodyfast.EmptyApp` as the inner `http.App` for docs-only apps or minimal tests without API routes. `RequestLog` is **not** embedded in `FastApi` (because it adds `needs { std.sys.Clock, std.Log }`); compose it explicitly when wanted.
 
@@ -67,10 +67,10 @@ provide {
 
 `bloodyfast.TestClient` wraps `http.TestReq` and `http.call_req` with zero sockets:
 
-- **Builder:** `TestClient.new()`, `.with_header(name, value)` (replaces prior `name`; clears stored `bearer` if `Authorization`), `.with_bearer(token)` (replaces prior `Authorization`).
-- **Requests (`needs { http.App }`):** `.get(path)`, `.delete(path)`, `.options(path)`, `.post_json<T>(path, body)`, `.put_json<T>(path, body)`, `.patch_json<T>(path, body)`, `.send(move req: http.TestReq)`.
+- **Builder:** `TestClient.new()`, `.with_header(name, value)` (replaces prior `name`; clears stored `bearer` if `Authorization`), `.with_bearer(token)` (replaces prior `Authorization`), `.with_api_key(header_name, key)`, `.with_cookie(name, value)` (merges/replaces in `Cookie`).
+- **Requests (`needs { http.App }`):** `.get(path)`, `.head(path)`, `.delete(path)`, `.options(path)`, `.post_json<T>(path, body)`, `.put_json<T>(path, body)`, `.patch_json<T>(path, body)`, `.post_bytes(path, body, content_type)`, `.post_form(path, body)`, `.send(move req: http.TestReq)`.
 - **`TestResponse`:** `.inner: http.TestRes`, `.status() -> u16`, `.text() -> str`, `.header(name) -> Option<str>`, `.json<T>() -> T fails { std.Malformed, std.json.Bad }`.
-- **Chainable assertions:** `.assert_status(expected)`, `.assert_contains(substr)`, `.assert_problem(expected_status)`, `.assert_validation_field(field)` (matches a `loc` segment like `"price"` or dotted path like `"body.price"`).
+- **Chainable assertions:** `.assert_status(expected)`, `.assert_header(name, expected)`, `.assert_contains(substr)`, `.assert_json<T>(expected)`, `.assert_problem(expected_status)`, `.assert_validation_field(field)` (matches a `loc` segment like `"price"` or dotted path like `"body.price"`).
 
 For generated typed clients (`Service.Http.Client`), provide `http.Call.Loopback` instead of calling `TestClient` (`src/bloodyfast_tests.blood`).
 

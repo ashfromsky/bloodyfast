@@ -48,6 +48,130 @@ pub fn unauthorized_api_key(detail: str) -> http.Response {
     http.problem(401u16, detail)
 }
 
+pub fn forbidden(detail: str) -> http.Response {
+    http.problem(403u16, detail)
+}
+
+pub fn secure_eq(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    std.crypto.ct_eq(ab, bb)
+}
+
+pub struct AuthPolicy {
+    priv public_routes: Vec<(http.Method, str)> = [],
+}
+
+pub fn AuthPolicy.protect_all() -> AuthPolicy {
+    AuthPolicy {}
+}
+
+pub fn AuthPolicy.from_contract(contract: http.ApiContract) -> AuthPolicy {
+    let policy = AuthPolicy {}
+    append_public_endpoints(mut policy, contract)
+    policy
+}
+
+pub fn AuthPolicy.from_contracts(contracts: Vec<http.ApiContract>) -> AuthPolicy {
+    let policy = AuthPolicy {}
+    for c in contracts {
+        append_public_endpoints(mut policy, c)
+    }
+    policy
+}
+
+pub fn AuthPolicy.allow_public(move policy: AuthPolicy, method: http.Method, pattern: str) -> AuthPolicy {
+    push_public_route(mut policy.public_routes, method, pattern)
+    policy
+}
+
+pub fn AuthPolicy.is_public_request(policy: AuthPolicy, req: http.Request) -> bool {
+    if req.match_status != 200u16 {
+        return false
+    }
+    let .Some(raw_pat) = req.route_pattern() else {
+        return false
+    }
+    let norm: view str = trim_trailing_slash(raw_pat)
+    let method: http.Method = req.head.method
+    for entry in policy.public_routes {
+        let method_ok: bool = entry.0 == method || (method is .Head && entry.0 is .Get)
+        if method_ok && entry.1 == norm {
+            return true
+        }
+    }
+    false
+}
+
+pub layer BearerAuth(expected_token: str, policy: AuthPolicy): http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if !guard_should_skip(policy, req) {
+            let ok: bool = match extract_bearer(req) {
+                .Some(tok) => secure_eq(tok, expected_token),
+                .None => false,
+            }
+            if !ok {
+                return unauthorized_bearer("Not authenticated")
+            }
+        }
+        http.App.handle(mut req)
+    }
+}
+
+pub layer ApiKeyAuth(name: str, location: ApiKeyIn, expected_key: str, policy: AuthPolicy): http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if !guard_should_skip(policy, req) {
+            let ok: bool = match extract_api_key(req, name, location) {
+                .Some(key) => secure_eq(key, expected_key),
+                .None => false,
+            }
+            if !ok {
+                return unauthorized_api_key("Missing or invalid API key")
+            }
+        }
+        http.App.handle(mut req)
+    }
+}
+
+priv fn guard_should_skip(policy: AuthPolicy, req: http.Request) -> bool {
+    req.match_status != 200u16 || policy.is_public_request(req)
+}
+
+priv fn trim_trailing_slash(pat: view str) -> view str {
+    let n: u64 = pat.len()
+    if n > 1u64 && pat.byte(n - 1u64) == '/' {
+        pat[0u64..(n - 1u64)]
+    } else {
+        pat
+    }
+}
+
+priv fn push_public_route(mut routes: Vec<(http.Method, str)>, method: http.Method, pattern: str) {
+    let norm: view str = trim_trailing_slash(pattern)
+    for existing in routes {
+        if existing.0 == method && existing.1 == norm {
+            return
+        }
+    }
+    routes.push((method, norm.to_owned()))
+}
+
+priv fn append_public_endpoints(mut policy: AuthPolicy, contract: http.ApiContract) {
+    for ep in contract.endpoints {
+        if ep.is_public {
+            push_public_route(mut policy.public_routes, ep.method, ep.path)
+        }
+    }
+}
+
 priv fn extract_query_api_key(req: http.Request, name: str) -> Option<str> {
     let raw: str = try {
         std.bytes.to_str(req.query())?

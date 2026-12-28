@@ -251,3 +251,167 @@ pub fn bench_security_auth(mut b: std.perf.Bencher) -> u64 {
         }
     }
 }
+
+priv const BENCH_OK_ID: u32 = 1u32
+priv const BENCH_BOOM_ID: u32 = 2u32
+
+priv layer BenchMwApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items/{id}", BENCH_OK_ID)?
+        b.add(.Get, "/boom", BENCH_BOOM_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == BENCH_OK_ID {
+            return http.Response.ok("ok")
+        }
+        if req.route_id() == BENCH_BOOM_ID {
+            return http.Response.text(500u16, "db secret=hunter2")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+pub fn bench_error_format(mut b: std.perf.Bencher) -> u64 {
+    provide { BenchMwApp, bloodyfast.ErrorFormat(.Redact) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let boom = http.call_req(http.TestReq.get("/boom"))
+            assert boom.status == 500u16
+            h = hash_test_res(h, boom)
+
+            let bad_method = http.call_req(http.TestReq.post("/boom"))
+            assert bad_method.status == 405u16
+            h = hash_test_res(h, bad_method)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
+
+pub fn bench_cors_middleware(mut b: std.perf.Bencher) -> u64 {
+    let cfg = http.CorsConfig {
+        allow_origins: ["https://app.example.com"],
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Authorization, Content-Type",
+        allow_credentials: true,
+    }
+    provide { BenchMwApp, bloodyfast.Cors(cfg) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let preflight = http.call_req(
+                http.TestReq.options("/items/1")
+                    .header("Origin", "https://app.example.com")
+                    .header("Access-Control-Request-Method", "POST"),
+            )
+            assert preflight.status == 204u16
+            h = hash_test_res(h, preflight)
+
+            let ok = http.call_req(
+                http.TestReq.get("/items/1").header("Origin", "https://app.example.com"),
+            )
+            assert ok.status == 200u16
+            h = hash_test_res(h, ok)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
+
+pub fn bench_security_guards(mut b: std.perf.Bencher) -> u64 {
+    let policy = bloodyfast.AuthPolicy.from_contract(SecurityBenchApi.Http.contract())
+    provide { SecurityBenchApiLive, SecurityBenchApi.Http.App, bloodyfast.BearerAuth("bench-tok", policy) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let denied = http.call_req(http.TestReq.get("/me"))
+            assert denied.status == 401u16
+            h = hash_test_res(h, denied)
+
+            let ok = http.call_req(http.TestReq.get("/me").bearer("bench-tok"))
+            assert ok.status == 200u16
+            h = hash_test_res(h, ok)
+
+            let pub_ok = http.call_req(http.TestReq.get("/public"))
+            assert pub_ok.status == 200u16
+            h = hash_test_res(h, pub_ok)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
+
+pub fn bench_openapi_meta(mut b: std.perf.Bencher) -> u64 {
+    let last: u64 = 0u64
+    while b.step() {
+        let raw: str = bloodyfast.FastApi {
+            openapi: bloodyfast.OpenApiConfig { title: "Meta Bench", version: "1.0.0" },
+        }
+            .include_router_with_prefix("/v1/items", ItemsApi.Http.contract())
+            .with_schema<Item>("Item")
+            .with_schema<CreateItem>("CreateItem")
+            .with_schema<ItemFilter>("ItemFilter")
+            .with_defaults()
+            .with_health_openapi()
+            .with_operation_meta("create", bloodyfast.OperationMeta {
+                tags: .Some(["Inventory"]),
+                deprecated: true,
+                response_type: .Some("Item"),
+            })
+            .openapi()
+        assert raw.len() > 0u64
+        last = std.u64.black_box(fnv_str(FNV_OFFSET, raw))
+    }
+    last
+}
+
+pub fn bench_llms_and_contract(mut b: std.perf.Bencher) -> u64 {
+    let contracts = reference_contracts()
+    let built = reference_fastapi().with_llms_txt().build()
+    provide { ReferenceApiLive, ReferenceApi.Http.App, bloodyfast.App(move built) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let llms = http.call_req(http.TestReq.get("/llms.txt"))
+            assert llms.status == 200u16
+            h = hash_test_res(h, llms)
+
+            let report = bloodyfast.verify_contract(contracts)
+            assert report.is_ok()
+            h = fnv_u64(h, report.checked_openapi)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
+
+pub fn bench_responses_and_testclient(mut b: std.perf.Bencher) -> u64 {
+    let app = build_reference_app()
+    provide { ReferenceApiLive, ReferenceApi.Http.App, bloodyfast.App(move app) } {
+        let client = bloodyfast.TestClient.new().with_cookie("sid", "bench").with_api_key("X-Tenant", "acme")
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let redir = bloodyfast.redirect_see_other("/items/42")
+            h = fnv_u64(fnv_str(h, redir.header("Location") ?? ""), redir.status.to_u64())
+
+            let err = bloodyfast.conflict("duplicate")
+            h = fnv_u64(h, err.status.to_u64())
+
+            let got = client.get("/items/42?limit=10&cursor=abc").assert_status(200u16)
+            h = hash_test_res(h, got.inner)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}

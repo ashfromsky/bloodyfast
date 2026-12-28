@@ -189,3 +189,74 @@ test "testclient: assert_problem and assert_validation_field verify 404 and 422 
         }
     }
 }
+
+@derive(std.Json, Eq, Show)
+priv struct TcExtraJson {
+    pub id: u64,
+    pub name: str,
+}
+
+priv const TC_ECHO_HEAD: u32 = 1u32
+priv const TC_ECHO_BYTES: u32 = 2u32
+priv const TC_ECHO_FORM: u32 = 3u32
+priv const TC_ECHO_AUTH: u32 = 4u32
+
+priv layer TcExtraApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/json", TC_ECHO_HEAD)?
+        b.add(.Post, "/bytes", TC_ECHO_BYTES)?
+        b.add(.Post, "/form", TC_ECHO_FORM)?
+        b.add(.Get, "/auth", TC_ECHO_AUTH)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let id: u32 = req.route_id()
+        if id == TC_ECHO_HEAD {
+            return http.Response.json<TcExtraJson>(200u16, TcExtraJson { id: 1u64, name: "ok" })
+        }
+        if id == TC_ECHO_BYTES {
+            let ct: str = req.header("Content-Type") ?? ""
+            return http.Response.ok("${ct}:${req.body_bytes().len()}")
+        }
+        if id == TC_ECHO_FORM {
+            let ct: str = req.header("Content-Type") ?? ""
+            let body: str = std.bytes.to_str(req.body_bytes()) ?? ""
+            return http.Response.ok("${ct}|${body}")
+        }
+        if id == TC_ECHO_AUTH {
+            let key: str = req.header("X-API-Key") ?? ""
+            let cookie: str = req.header("Cookie") ?? ""
+            return http.Response.ok("${key}|${cookie}")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+test "testclient: head, post_bytes, post_form, with_api_key, with_cookie, assert_header, and assert_json" {
+    provide { TcExtraApp } {
+        let client = TestClient.new()
+        let _ = client.head("/json").assert_status(200u16)
+        let _ = client.get("/json")
+            .assert_status(200u16)
+            .assert_header("content-type", "application/json")
+            .assert_json<TcExtraJson>(TcExtraJson { id: 1u64, name: "ok" })
+
+        let bin = client.post_bytes("/bytes", b"abc123").assert_status(200u16)
+        assert bin.text() == "application/octet-stream:6"
+
+        let form = client.post_form("/form", "a=1&b=two").assert_status(200u16)
+        assert form.text() == "application/x-www-form-urlencoded|a=1&b=two"
+
+        let auth = client
+            .with_api_key("X-API-Key", "k123")
+            .with_cookie("a", "1")
+            .with_cookie("ab", "2")
+            .with_cookie("a", "9")
+            .get("/auth")
+            .assert_status(200u16)
+        assert auth.text() == "k123|ab=2; a=9"
+    }
+}
