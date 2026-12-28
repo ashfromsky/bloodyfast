@@ -11,15 +11,16 @@ priv fn is_media_type(ct: str, expected: str) -> bool {
     n == m || bytes[m] == ';' || bytes[m] == ' ' || bytes[m] == '\t'
 }
 
-priv fn trim_trailing_crlf(text: str) -> str {
+priv fn trailing_crlf_end(text: str) -> u64 {
     let bytes: [u8] = text
     let end: u64 = bytes.len()
     while end > 0u64 && (bytes[end - 1u64] == '\r' || bytes[end - 1u64] == '\n') {
         end -= 1u64
     }
-    text[0..end].clone()
+    end
 }
 
+@cold
 priv fn normalize_error_response(move res: http.Response, policy: http.ProblemPolicy) -> http.Response {
     if res.status < 400u16
         || is_media_type(res.content_type, http.PROBLEM_MEDIA_TYPE)
@@ -29,8 +30,11 @@ priv fn normalize_error_response(move res: http.Response, policy: http.ProblemPo
     }
     let http.Response { status, content_type: _, headers, body } = move res
     let details: http.ProblemDetails = http.ProblemDetails.from_status(status)
-    let detail: str = match body {
-        .Text(text) => trim_trailing_crlf(text),
+    let detail: str = match move body {
+        .Text(text) => {
+            let end: u64 = trailing_crlf_end(text)
+            if end == text.len() { text } else { text[0..end].clone() }
+        },
         _ => "",
     }
     if detail.len() > 0u64 && detail != details.title {
@@ -52,6 +56,9 @@ pub layer ErrorFormat(policy: http.ProblemPolicy): http.App needs { http.App } {
 
     fn handle(mut req: http.Request) -> http.Response {
         let res: http.Response = http.App.handle(mut req)
+        if res.status < 400u16 {
+            return res
+        }
         normalize_error_response(move res, policy)
     }
 }

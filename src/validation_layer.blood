@@ -11,36 +11,45 @@ pub layer Validation422: http.App needs { http.App } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        normalize_validation_response(http.App.handle(mut req))
+        let res: http.Response = http.App.handle(mut req)
+        if res.status != 400u16 && res.status != 404u16 && res.status != 422u16 {
+            return res
+        }
+        normalize_validation_response_slow(move res)
     }
 }
 
 /// Normalizes a `pkg/http` `400`/`404` parameter-parse error or `422` [[http.JsonBodyProblem]]
 /// into a `422` [[ValidationProblem]], leaving all other responses untouched.
+@inline
 pub fn normalize_validation_response(move res: http.Response) -> http.Response {
     if res.status != 400u16 && res.status != 404u16 && res.status != 422u16 {
         return res
     }
+    normalize_validation_response_slow(move res)
+}
+
+@cold
+priv fn normalize_validation_response_slow(move res: http.Response) -> http.Response {
     if !is_problem_media_type(res.content_type) {
         return res
     }
-    let body_text: str = match res.body {
-        .Text(t) => t.clone(),
+    let normalized: Option<ValidationProblem> = match res.body {
+        .Text(t) => if res.status == 422u16 {
+            normalize_json_body_422(t)
+        } else if res.status == 400u16 {
+            normalize_param_400(t)
+        } else {
+            normalize_path_404(t)
+        },
         _ => return res,
-    }
-    let normalized: Option<ValidationProblem> = if res.status == 422u16 {
-        normalize_json_body_422(body_text)
-    } else if res.status == 400u16 {
-        normalize_param_400(body_text)
-    } else {
-        normalize_path_404(body_text)
     }
     let .Some(prob) = normalized else {
         return res
     }
-    let saved_headers: str = res.headers.clone()
+    let http.Response { status: _, content_type: _, headers: saved_headers, body: _ } = move res
     let out: http.Response = prob.into_response()
-    out.headers = saved_headers
+    out.headers = move saved_headers
     out
 }
 
@@ -57,27 +66,35 @@ priv fn normalize_json_body_422(body_text: str) -> Option<ValidationProblem> {
     if parsed.get_view("errors") is .Some(_) {
         return .None
     }
-    let jp: http.JsonBodyProblem = try {
-        std.json.decode<http.JsonBodyProblem>(body_text)?
-    } catch {
-        std.json.Bad { .. } => return .None,
-    }
-    let loc: Vec<str> = match jp.field {
-        .Some(f) if f.len() > 0 => ["body", f.clone()],
+    let .Some(at_val) = parsed.get_view("at") else { return .None }
+    if at_val.as_u64() is .None { return .None }
+    let .Some(exp_val) = parsed.get_view("expected") else { return .None }
+    let .Some(expected) = exp_val.as_str_view() else { return .None }
+    let .Some(found_val) = parsed.get_view("found") else { return .None }
+    let .Some(found) = found_val.as_str_view() else { return .None }
+    let loc: Vec<str> = match parsed.get_view("field") {
+        .Some(fv) if !fv.is_null() => match fv.as_str_view() {
+            .Some(f) if f.len() > 0u64 => ["body", f.to_owned()],
+            .Some(_) => ["body"],
+            .None => return .None,
+        },
         _ => ["body"],
     }
-    let err_type: str = if jp.found == "missing value" {
+    let err_type: str = if found == "missing value" {
         "missing"
     } else {
         "json_invalid"
     }
-    let msg: str = if jp.problem.detail.len() > 0 {
-        jp.problem.detail.clone()
-    } else {
-        "invalid JSON: expected ${jp.expected}, found ${jp.found}"
+    let msg: str = match parsed.get_view("detail") {
+        .Some(dv) if !dv.is_null() => match dv.as_str_view() {
+            .Some(d) if d.len() > 0u64 => d.to_owned(),
+            .Some(_) => "invalid JSON: expected ${expected}, found ${found}",
+            .None => return .None,
+        },
+        _ => "invalid JSON: expected ${expected}, found ${found}",
     }
     let detail: str = msg.clone()
-    .Some(ValidationProblem.new([ValidationError.new(loc, msg, err_type)]).with_detail(detail))
+    .Some(ValidationProblem.new([ValidationError.new(move loc, move msg, err_type)]).with_detail(move detail))
 }
 
 priv fn normalize_param_400(body_text: str) -> Option<ValidationProblem> {
