@@ -1,0 +1,191 @@
+namespace bloodyfast
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+priv struct ClientItem {
+    name: str,
+    price: i64,
+}
+
+@derive(std.Json, Eq, Show)
+priv struct ClientEcho {
+    method: str,
+    tenant: str,
+    auth: str,
+    body: str,
+}
+
+@derive(http.Api)
+priv service ClientTestApi {
+    @http.get(path: "/items/{id}", public: true)
+    @http.query_params(limit: "limit")
+    fn get_item(id: u64, limit: u64) -> ClientItem
+
+    @http.post(path: "/items", status: 201, public: true)
+    fn create_item(body: ClientItem) -> http.With<ClientItem>
+
+    @http.put(path: "/items/{id}", public: true)
+    fn replace_item(id: u64, body: ClientItem) -> ClientItem
+
+    @http.patch(path: "/items/{id}", public: true)
+    fn patch_item(id: u64, body: ClientItem) -> ClientItem
+
+    @http.delete(path: "/items/{id}", public: true)
+    fn delete_item(id: u64) -> ()
+}
+
+priv layer ClientTestApiLive: ClientTestApi {
+    fn get_item(id: u64, limit: u64) -> ClientItem {
+        ClientItem { name: "item-${id}", price: limit.to_i64() }
+    }
+
+    fn create_item(body: ClientItem) -> http.With<ClientItem> {
+        http.With.created<ClientItem>(ClientItem { name: body.name.clone(), price: body.price })
+    }
+
+    fn replace_item(_id: u64, body: ClientItem) -> ClientItem {
+        ClientItem { name: "put:${body.name}", price: body.price }
+    }
+
+    fn patch_item(_id: u64, body: ClientItem) -> ClientItem {
+        ClientItem { name: "patch:${body.name}", price: body.price }
+    }
+
+    fn delete_item(_id: u64) -> () {}
+}
+
+priv const CLIENT_ECHO_GET_ID: u32 = 10u32
+priv const CLIENT_ECHO_POST_ID: u32 = 11u32
+
+priv layer ClientEchoApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/echo", CLIENT_ECHO_GET_ID)?
+        b.add(.Post, "/echo", CLIENT_ECHO_POST_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == CLIENT_ECHO_GET_ID || req.route_id() == CLIENT_ECHO_POST_ID {
+            let tenant: str = http.request_header(req.wire(), req.rx.view_of(), "X-Tenant") ?? ""
+            let auth: str = http.request_header(req.wire(), req.rx.view_of(), "Authorization") ?? ""
+            let raw: str = std.bytes.to_str(req.body_bytes()) ?? ""
+            return http.Response.json(200u16, ClientEcho {
+                method: http.method_name(req.method()),
+                tenant,
+                auth,
+                body: raw,
+            })
+        }
+        http.Response.status(404u16)
+    }
+}
+
+test "testclient: supports get, post_json, put_json, patch_json, delete, options, and chaining" {
+    let app = FastApi { openapi_url: .None }
+        .with_cors(http.CorsConfig {
+            allow_origins: ["https://app.example.com"],
+            allow_methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        })
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .build()
+
+    provide { ClientTestApiLive, ClientTestApi.Http.App } {
+        provide { App(move app) } {
+            let client = TestClient.new()
+
+            let got = client.get("/items/7?limit=15")
+                .assert_status(200u16)
+                .assert_contains("item-7")
+            assert got.json<ClientItem>()? == ClientItem { name: "item-7", price: 15i64 }
+
+            let created = client.post_json("/items", ClientItem { name: "book", price: 20i64 })
+                .assert_status(201u16)
+            assert created.json<ClientItem>()? == ClientItem { name: "book", price: 20i64 }
+
+            let replaced = client.put_json("/items/7", ClientItem { name: "pen", price: 3i64 })
+                .assert_status(200u16)
+            assert replaced.json<ClientItem>()? == ClientItem { name: "put:pen", price: 3i64 }
+
+            let patched = client.patch_json("/items/7", ClientItem { name: "ink", price: 4i64 })
+                .assert_status(200u16)
+            assert patched.json<ClientItem>()? == ClientItem { name: "patch:ink", price: 4i64 }
+
+            let deleted = client.delete("/items/7").assert_status(204u16)
+            assert deleted.status() == 204u16
+            assert deleted.text() == ""
+
+            let opt = client.with_header("Origin", "https://app.example.com")
+                .options("/items/7")
+                .assert_status(204u16)
+            assert opt.header("access-control-allow-origin") == .Some("https://app.example.com")
+            assert opt.header("x-missing") is .None
+        }
+    }
+}
+
+test "testclient: applies default headers, bearer token, and custom send requests" {
+    provide { ClientEchoApp } {
+        let base = TestClient.new().with_header("X-Tenant", "acme")
+        let authed = base.with_bearer("secret-token")
+
+        let r1 = authed.get("/echo").assert_status(200u16)
+        assert r1.json<ClientEcho>()? == ClientEcho {
+            method: "GET",
+            tenant: "acme",
+            auth: "Bearer secret-token",
+            body: "",
+        }
+
+        let r2 = base.get("/echo").assert_status(200u16)
+        assert r2.json<ClientEcho>()? == ClientEcho {
+            method: "GET",
+            tenant: "acme",
+            auth: "",
+            body: "",
+        }
+
+        let overridden = authed.with_header("Authorization", "Basic abc")
+            .get("/echo")
+            .assert_status(200u16)
+        assert overridden.json<ClientEcho>()?.auth == "Basic abc"
+
+        let custom = authed.send(http.TestReq.post("/echo").body_text("hello"))
+            .assert_status(200u16)
+            .assert_contains("hello")
+        assert custom.json<ClientEcho>()? == ClientEcho {
+            method: "POST",
+            tenant: "acme",
+            auth: "Bearer secret-token",
+            body: "hello",
+        }
+    }
+}
+
+test "testclient: assert_problem and assert_validation_field verify 404 and 422 payloads" {
+    let app = FastApi { openapi_url: .None }
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .build()
+
+    provide { ClientTestApiLive, ClientTestApi.Http.App } {
+        provide { App(move app) } {
+            let client = TestClient.new()
+
+            let _ = client.get("/missing")
+                .assert_problem(404u16)
+                .assert_contains("Not Found")
+
+            let _ = client.get("/items/7")
+                .assert_problem(422u16)
+                .assert_validation_field("limit")
+                .assert_validation_field("query.limit")
+
+            let _ = client.send(http.TestReq.post("/items").body_json("{\"name\":\"book\"}"))
+                .assert_problem(422u16)
+                .assert_validation_field("price")
+                .assert_validation_field("body.price")
+        }
+    }
+}

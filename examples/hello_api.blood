@@ -50,6 +50,10 @@ pub fn build_app() -> bloodyfast.BuiltDocs {
         .include_router(ItemsApi.Http.contract())
         .with_schema<Message>("Message")
         .with_schema<ItemResponse>("ItemResponse")
+        .with_cors(http.CorsConfig { allow_origins: ["*"] })
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .with_health("/health")
         .build()
 }
 

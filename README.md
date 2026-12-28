@@ -64,6 +64,7 @@ In-memory route testing via `provide` and `http.call_req` in [`benchmarks/tasks_
 From [`examples/hello_api.blood`](examples/hello_api.blood):
 
 ```blood
+/// Minimal FastAPI-style app in Blood (comparable to FastAPI "First Steps").
 namespace hello_api
 
 @derive(std.Json, std.JsonSchema, Eq, Show)
@@ -115,6 +116,10 @@ pub fn build_app() -> bloodyfast.BuiltDocs {
         .include_router(ItemsApi.Http.contract())
         .with_schema<Message>("Message")
         .with_schema<ItemResponse>("ItemResponse")
+        .with_cors(http.CorsConfig { allow_origins: ["*"] })
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .with_health("/health")
         .build()
 }
 

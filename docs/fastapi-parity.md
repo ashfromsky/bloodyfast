@@ -70,7 +70,8 @@ Status legend:
 
 | FastAPI Feature | Reference Test(s) | Blood Strategy (native vs `bloodyfast`) | Status |
 | --- | --- | --- | --- |
-| CORS (preflight `OPTIONS`, explicit origins, credentials, `Vary: Origin`) | `tests/test_tutorial/test_cors/test_tutorial001.py` | `bloodyfast`: `src/cors.blood` (`Cors` `http.App` layer over `http.CorsConfig`, `Request.cors_preflight`, `Request.apply_cors`) | `done` |
+| CORS (preflight `OPTIONS`, explicit origins, credentials, `Vary: Origin`) | `tests/test_tutorial/test_cors/test_tutorial001.py` | `bloodyfast`: `src/cors.blood` (`Cors` `http.App` layer over `http.CorsConfig`) and `FastApi.with_cors` inside `bloodyfast.App` | `done` |
 | Request/response logging & duration / request-id middleware | `tests/test_tutorial/test_middleware/test_tutorial001.py` | `bloodyfast`: `src/logging.blood` (`RequestLog` `http.App` layer with `needs { http.App, std.sys.Clock, std.Log }`, omits query/headers) | `done` |
-| Error normalization & `5xx` redaction middleware | `tests/test_custom_middleware_exception.py`, `tests/test_tutorial/test_handling_errors/test_tutorial006.py` | `bloodyfast`: `src/errors.blood` (`ErrorFormat` `http.App` layer over `http.ProblemPolicy` / `http.ProblemDetails`, `Redact` default for `5xx`) | `done` |
-| Zero-socket in-memory test client | `tests/test_tutorial/test_testing/` | Native `http.Call.Loopback`, `http.call`, `http.call_req` + `http.TestReq` | `native` |
+| Error normalization & `5xx` redaction middleware | `tests/test_custom_middleware_exception.py`, `tests/test_tutorial/test_handling_errors/test_tutorial006.py` | `bloodyfast`: `src/errors.blood` (`ErrorFormat` `http.App` layer over `http.ProblemPolicy` / `http.ProblemDetails`, `Redact` default for `5xx`) and `FastApi.with_error_format` inside `bloodyfast.App` | `done` |
+| Unified flat app stack & built-in health endpoint | `tests/test_application.py` | `bloodyfast`: `FastApi.with_cors`, `.with_error_format`, `.with_validation_422`, and `.with_health` wired into a single `bloodyfast.App` layer (`src/app.blood`) | `done` |
+| Zero-socket in-memory test client | `tests/test_tutorial/test_testing/` | Native `http.Call.Loopback`, `http.call`, `http.call_req` + `bloodyfast.TestClient` / `TestResponse` (`src/testclient.blood`) | `done` |
