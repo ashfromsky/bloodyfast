@@ -14,7 +14,7 @@ Acceptance tasks track expected `bloodyfast` behavior across every implemented a
 | T06 | Structured `422` validation errors | RFC 9457 `ProblemDetails` with per-field `errors[]` (`loc`, `msg`, `type`) on invalid body/params + `Validation422` layer + OpenAPI `422` `ValidationProblem` `$ref` | `bench_validation_422` |
 | T07 | Error normalization & `5xx` redaction | `http.ProblemPolicy.Redact` omits `detail` on `5xx`, `.IncludeDetails` preserves it, `404`/`405` normalized to `application/problem+json` preserving `Allow` | `bench_error_format` |
 | T08 | CORS middleware layer | Preflight `OPTIONS`, explicit allowed origins, denied origin omits `Access-Control-Allow-Origin`, credentials, `Vary: Origin`, headers attached on `4xx`/`5xx` | `bench_cors_middleware` |
-| T09 | Structured request logging layer | Records `method`, `path`, `status`, and monotonic `duration_ns` (`Info`/`Warn`/`Error`) without leaking query strings or `Authorization` headers | `bench_request_log` |
+| T09 | Structured request logging layer | Records `method`, `path`, `status`, and monotonic `duration_ns` (`Info`/`Warn`/`Error`) without leaking query strings or `Authorization` headers | `tasks_tests.blood` (no `bench_*`: `blood bench` forbids `needs`, Law S1 rejects `Clock` layer) |
 | T10 | Auth extractors (`Bearer` / API key) & OpenAPI `securitySchemes` | Valid Bearer/API key succeed; missing/invalid return `401` `ProblemDetails` (`WWW-Authenticate: Bearer` on Bearer); `public: true` bypasses op-level `security`; `components.securitySchemes` emitted | `bench_security_auth` |
 
 ## Backlog (Add Test Task + Benchmark When Implementing Feature)
