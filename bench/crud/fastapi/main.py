@@ -72,11 +72,11 @@ def list_items() -> list[Item]:
         return list(_items)
 
 
-@app.get("/items/{item_id}", response_model=Item)
-def get_item(item_id: int) -> Item:
+@app.get("/items/{id}", response_model=Item)
+def get_item(id: int) -> Item:
     with _lock:
         for item in _items:
-            if item.id == item_id:
+            if item.id == id:
                 return item
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
@@ -102,16 +102,16 @@ def create_item(payload: ItemInput) -> Item:
 
 
 @app.put(
-    "/items/{item_id}",
+    "/items/{id}",
     response_model=Item,
     dependencies=[Depends(require_bearer)],
 )
-def update_item(item_id: int, payload: ItemInput) -> Item:
+def update_item(id: int, payload: ItemInput) -> Item:
     with _lock:
         for idx, item in enumerate(_items):
-            if item.id == item_id:
+            if item.id == id:
                 updated = Item(
-                    id=item_id,
+                    id=id,
                     name=payload.name,
                     price=payload.price,
                     in_stock=payload.in_stock,
@@ -122,14 +122,14 @@ def update_item(item_id: int, payload: ItemInput) -> Item:
 
 
 @app.delete(
-    "/items/{item_id}",
+    "/items/{id}",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_bearer)],
 )
-def delete_item(item_id: int) -> Response:
+def delete_item(id: int) -> Response:
     with _lock:
         for idx, item in enumerate(_items):
-            if item.id == item_id:
+            if item.id == id:
                 del _items[idx]
                 return Response(status_code=status.HTTP_204_NO_CONTENT)
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
