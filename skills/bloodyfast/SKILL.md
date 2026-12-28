@@ -31,7 +31,7 @@ Package {
     entry: "my_api.main"
     toolchain: "0.0.25"
     deps: [
-        Dep { name: "bloodyfast", source: .Git { url: "https://github.com/ashfromsky/bloodyfast.git", tag: "v0.1.0" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bloodyfast", source: .Git { url: "https://github.com/ashfromsky/bloodyfast.git", tag: "v0.1.0" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["bloodyfast", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -49,7 +49,7 @@ Package {
     name: "my_api"
     entry: "my_api.main"
     deps: [
-        Dep { name: "bloodyfast", source: .Path { path: ".." }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bloodyfast", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
@@ -67,7 +67,7 @@ Workspace {
 }
 ```
 
-Library `bloodyfast` itself declares `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]` and depends on `http` (`.Blood`, same caps) and `html` (`.Blood`).
+Library `bloodyfast` itself declares `caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]` and depends on `http` (`.Blood`, `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`) and `html` (`.Blood`).
 
 ## Minimal Service (Unified Stack)
 

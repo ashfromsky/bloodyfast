@@ -20,7 +20,7 @@ Package {
     name: "consumer_smoke"
     entry: "consumer_smoke.main"
     deps: [
-        Dep { name: "bloodyfast", source: .Git { url: "file://$tmp/repo", rev: "$rev" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bloodyfast", source: .Git { url: "file://$tmp/repo", rev: "$rev" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["bloodyfast", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
