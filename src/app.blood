@@ -16,6 +16,7 @@ pub struct FastApi {
     pub error_policy: Option<http.ProblemPolicy> = .None,
     pub validation_422: bool = false,
     pub health_url: Option<str> = .None,
+    pub security_schemes: Vec<NamedSecurityScheme> = [],
     pub contracts: Vec<http.ApiContract> = [],
     pub registry: SchemaRegistry = SchemaRegistry.new(),
 }
@@ -76,14 +77,34 @@ pub fn FastApi.with_raw_schema(move app: FastApi, name: str, move schema: std.js
     app
 }
 
+pub fn FastApi.with_security_scheme(move app: FastApi, name: str, move scheme: SecurityScheme) -> FastApi {
+    upsert_security_scheme(mut app.security_schemes, name, move scheme)
+    app
+}
+
+pub fn FastApi.with_bearer_auth(move app: FastApi, name: str) -> FastApi {
+    app.with_security_scheme(name, SecurityScheme.HttpBearer { bearer_format: "JWT", description: "" })
+}
+
+pub fn FastApi.with_api_key_auth(move app: FastApi, name: str, header_name: str) -> FastApi {
+    app.with_security_scheme(
+        name,
+        SecurityScheme.ApiKey { name: header_name.clone(), location: .Header, description: "" },
+    )
+}
+
 /// Projects `app` onto an [[ApiDoc]] builder.
 pub fn FastApi.openapi_doc(app: FastApi) -> ApiDoc {
+    let config: OpenApiConfig = app.openapi.clone()
+    for entry in app.security_schemes {
+        upsert_security_scheme(mut config.security_schemes, entry.name, entry.scheme.clone())
+    }
     let contracts: Vec<http.ApiContract> = []
     for c in app.contracts {
         contracts.push(c.clone())
     }
     ApiDoc {
-        config: app.openapi.clone(),
+        config,
         contracts,
         registry: app.registry.clone(),
     }
