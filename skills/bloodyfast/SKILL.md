@@ -17,7 +17,32 @@ FastAPI-style API layer over Blood's `pkg/http`, `std.Json`, `std.JsonSchema`, `
 
 ## Dependencies (`package.blood` & `workspace.blood`)
 
-From `examples/package.blood` and `workspace.blood`:
+For an external app consuming the tagged release:
+
+```sh
+blood pkg add github:ashfromsky/bloodyfast@v0.1.0
+```
+
+Blood ignores `grants` inside fetched packages. When depending **only** on `bloodyfast`, include all four transitive grants (in `workspace.blood` if using a workspace, otherwise in standalone `package.blood`):
+
+```blood
+Package {
+    name: "my_api"
+    entry: "my_api.main"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "bloodyfast", source: .Git { url: "https://github.com/ashfromsky/bloodyfast.git", tag: "v0.1.0" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["bloodyfast", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bloodyfast", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["bloodyfast", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["bloodyfast", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+When using `http` directly (`@derive(http.Api)`, `http.CorsConfig`, `http.serve`), add `Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }` and root grants at `["http", ...]` instead (a direct `Dep` cannot also have a `Grant`). In this repo's workspace (`examples/package.blood` and `workspace.blood`):
 
 ```blood
 Package {
@@ -30,10 +55,9 @@ Package {
 }
 ```
 
-When using `http` in a workspace, include these grants (from `workspace.blood`):
-
 ```blood
 Workspace {
+    toolchain: "0.0.25"
     members: [".", "examples", "benchmarks", "bench/crud/bloodyfast"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
@@ -43,7 +67,7 @@ Workspace {
 }
 ```
 
-Library `bloodyfast` itself declares `http` (`.Blood`, same caps) and `html` (`.Blood`).
+Library `bloodyfast` itself declares `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]` and depends on `http` (`.Blood`, same caps) and `html` (`.Blood`).
 
 ## Minimal Service (Unified Stack)
 

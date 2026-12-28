@@ -138,6 +138,35 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 }
 ```
 
+## Install
+
+Requires Blood `v0.0.25`.
+
+```sh
+blood pkg add github:ashfromsky/bloodyfast@v0.1.0
+```
+
+Blood ignores `grants` inside fetched packages, so add explicit capability grants in your standalone `package.blood` (or `workspace.blood` in a workspace):
+
+```blood
+Package {
+    name: "my_api"
+    entry: "my_api.main"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "bloodyfast", source: .Git { url: "https://github.com/ashfromsky/bloodyfast.git", tag: "v0.1.0" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["bloodyfast", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bloodyfast", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["bloodyfast", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["bloodyfast", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+If your app also uses `http` directly (`@derive(http.Api)`, `http.CorsConfig`, `http.serve`), add `Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }` and drop the `Grant { via: ["bloodyfast", "http"], ... }` line (root the remaining `schedule`/`tls`/`tls.io` grants at `["http", ...]`, since a direct `Dep` cannot also have a `Grant`). Then run `blood pkg lock`.
+
 ## Commands
 
 Requires Blood `v0.0.25`.
