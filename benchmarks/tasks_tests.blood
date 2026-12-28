@@ -399,3 +399,17 @@ test "task 02b: include_router_with_prefix, OperationMeta, and with_health_opena
     assert obj_get(post_op, "tags").at(0)?.as_str() == .Some("Inventory")
     assert obj_get(obj_get(doc, "components"), "schemas").get_view("HealthStatus") is .Some(_)
 }
+
+test "task 13: GET /llms.txt serves compact agent digest and verify_contract validates live routes" {
+    let contracts = reference_contracts()
+    let built = reference_fastapi().with_llms_txt().build()
+    provide { ReferenceApiLive, ReferenceApi.Http.App, bloodyfast.App(move built) } {
+        let client = bloodyfast.TestClient.new()
+        let llms = client.get("/llms.txt").assert_status(200u16)
+        assert (llms.header("content-type") ?? "").contains("text/plain")
+        assert llms.text().contains("# BloodyFast Reference API (v0.1.0)")
+        assert llms.text().contains("`GET /items/{id}`")
+        assert llms.text().contains("`POST /items`")
+        assert bloodyfast.verify_contract(contracts).is_ok()
+    }
+}

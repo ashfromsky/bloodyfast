@@ -16,6 +16,7 @@ Acceptance tasks track expected `bloodyfast` behavior across every implemented a
 | T08 | CORS middleware layer | Preflight `OPTIONS`, explicit allowed origins, denied origin omits `Access-Control-Allow-Origin`, credentials, `Vary: Origin`, headers attached on `4xx`/`5xx` | `bench_cors_middleware` |
 | T09 | Structured request logging layer | Records `method`, `path`, `status`, and monotonic `duration_ns` (`Info`/`Warn`/`Error`) without leaking query strings or `Authorization` headers | `tasks_tests.blood` (no `bench_*`: `blood bench` forbids `needs`, Law S1 rejects `Clock` layer) |
 | T10 | Auth extractors, guards (`BearerAuth` / `ApiKeyAuth`) & OpenAPI `securitySchemes` | Valid Bearer/API key succeed; missing/invalid return `401` `ProblemDetails` (`WWW-Authenticate: Bearer` on Bearer); `AuthPolicy.from_contract` bypasses `public: true` (and `HEAD` on public `GET`); `components.securitySchemes` emitted | `bench_security_auth`, `bench_security_guards` |
+| T13 | Agent digest (`GET /llms.txt`) & `verify_contract` | Opt-in `/llms.txt` serves compact `text/plain` digest from `ApiDoc`; `verify_contract` verifies OpenAPI `3.1.0` ops, `405` on `POST /openapi.json`, and `401` on unauthenticated static protected `GET` routes | `bench_llms_and_contract` |
 
 ## Backlog (Add Test Task + Benchmark When Implementing Feature)
 

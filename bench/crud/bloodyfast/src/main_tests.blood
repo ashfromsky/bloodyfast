@@ -4,9 +4,9 @@ test "crud_bloodyfast smoke test covers full parity contract" {
     let store = ItemStore.new()
     defer store.close()
     let app = build_app()
-    provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
-        provide { bloodyfast.App(move app) } {
-            let anon = bloodyfast.TestClient.new()
+    let policy = auth_policy()
+    provide { ItemsApiLive(store), ItemsApi.Http.App, bloodyfast.BearerAuth(BEARER_TOKEN, policy), bloodyfast.App(move app) } {
+        let anon = bloodyfast.TestClient.new()
             let authed = anon.with_bearer("secret-token")
 
             let health = anon.get("/health").assert_status(200u16).assert_contains("\"status\":\"ok\"")
@@ -74,10 +74,10 @@ test "crud_bloodyfast smoke test covers full parity contract" {
                 .assert_contains("securitySchemes")
                 .assert_contains("BearerAuth")
                 .assert_contains("/items/{id}")
+                .assert_contains("\"$$ref\":\"#/components/schemas/Item\"")
             assert spec.header("Access-Control-Allow-Origin") == .Some("*")
 
             let docs = anon.get("/docs").assert_status(200u16).assert_contains("swagger")
             assert (docs.header("content-type") ?? "").contains("text/html")
-        }
     }
 }

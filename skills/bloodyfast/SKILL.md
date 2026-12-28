@@ -173,7 +173,10 @@ test "hello_api routes and docs" {
 | File | Exported Symbols |
 | --- | --- |
 | `src/bloodyfast.blood` | `VERSION` (`"0.1.0"`) |
-| `src/app.blood` | `FastApi` (`include_router_with_prefix`, `with_operation_meta`, `with_route_meta`, `with_health_openapi`, `with_defaults`), `BuiltDocs`, `App(move docs)`, `EmptyApp` |
+| `src/app.blood` | `FastApi` (`include_router_with_prefix`, `with_operation_meta`, `with_route_meta`, `with_health_openapi`, `with_llms_txt`, `with_defaults`), `BuiltDocs` (`duplicate`), `App(move docs)`, `EmptyApp` |
+| `src/llms.blood` | `render_llms_txt(doc)` |
+| `src/contract.blood` | `ContractReport`, `verify_openapi_contract`, `verify_contract` |
+| `src/serve.blood` | `ServeConfig` (`from_env`), `serve`, `serve_single`, `format_bind_url` |
 | `src/docs.blood` | `DocsUi` (`.Swagger`, `.Scalar`), `DocsConfig`, `SwaggerUiConfig`, `RedocConfig`, `ScalarConfig`, `swagger_ui_html`, `redoc_html`, `scalar_html`, `swagger_ui_default_parameters`, `html_safe_json`, `DEFAULT_*_URL` |
 | `src/swagger_theme.blood` | `SwaggerTheme` (`.BloodyFast`, `.Default`), `BLOODYFAST_SWAGGER_FONTS_URL` |
 | `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ExtraResponse`, `OperationMeta`, `OperationTarget`, `OperationMetaRule`, `prefix_contract`, `ApiDoc` (`with_contract_prefix`, `with_operation_meta`, `with_route_meta`, `with_security_scheme`, `with_bearer_auth`, `with_api_key_auth`), `SchemaRegistry` |
