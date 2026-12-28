@@ -27,7 +27,9 @@ A lightweight FastAPI-style API layer over `pkg/http`, `std.Json`, `std.JsonSche
   - `GET /redoc` — **ReDoc**
 - **Safe HTML escaping** — embedded JSON/script values escaped through `html.escape_*`.
 
-See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap (auth extractors, CORS/logging middleware).
+- **Auth extractors & middleware** (`src/security.blood`, `src/cors.blood`, `src/errors.blood`, `src/logging.blood`) — `SecurityScheme` / `extract_bearer` / `extract_api_key`, `Cors`, RFC 9457 `ErrorFormat` (`Redact` default for `5xx`), and structured `RequestLog`.
+
+See [`docs/fastapi-parity.md`](docs/fastapi-parity.md) for current coverage and roadmap.
 
 ## Swagger UI (`/docs`)
 

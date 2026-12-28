@@ -29,9 +29,9 @@ Execution order inside `bloodyfast.App(move docs)` (`src/app.blood`):
 
 1. `req.cors_preflight(cfg)` short-circuits `OPTIONS` preflight when `cors` is configured.
 2. Built-in `GET` routes (`openapi_url`, `docs_url`, `redoc_url`, `health_url` -> `200 {"status":"ok"}`) when `match_status == 200u16`, otherwise inner `http.App.handle(mut req)` (so `POST /health` falls through to `405`).
-3. `normalize_validation_response(move res)` when `validation_422` is `true`.
-4. `req.apply_cors(mut res, cfg)` when `cors` is configured.
-5. `normalize_error_response(move res, policy)` when `error_policy` is configured.
+3. `normalize_validation_response(move res)` when `res.status >= 400u16` and `validation_422` is `true`.
+4. `normalize_error_response(move res, policy)` when `res.status >= 400u16` and `error_policy` is configured.
+5. `apply_cors_fast(req, mut res, cfg, docs.wildcard_cors)` when `cors` is configured (so error and normalized responses also carry CORS headers).
 
 Use `bloodyfast.EmptyApp` as the inner `http.App` for docs-only apps or minimal tests without API routes. `RequestLog` is **not** embedded in `FastApi` (because it adds `needs { std.sys.Clock, std.Log }`); compose it explicitly when wanted.
 

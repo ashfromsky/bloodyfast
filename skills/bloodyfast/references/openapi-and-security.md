@@ -27,6 +27,8 @@ let doc = bloodyfast.ApiDoc.new(bloodyfast.OpenApiConfig {
     .with_contract(ItemsApi.Http.contract())
     .with_schema<Item>("Item")
     .with_schema<ItemFilter>("ItemFilter")
+    .with_bearer_auth("BearerAuth")
+    .with_api_key_auth("ApiKeyAuth", "X-API-Key")
 
 let json_str: str = doc.to_json()
 let json_val: std.json.Value = doc.to_value()
@@ -54,40 +56,37 @@ let json_val: std.json.Value = doc.to_value()
 
 Standalone pure generators in `src/docs.blood`: `swagger_ui_html(SwaggerUiConfig)`, `redoc_html(RedocConfig)`, `scalar_html(ScalarConfig)`, `swagger_ui_default_parameters()`, and `html_safe_json(value)` (escapes `<`, `>`, `&`, `U+2028`, `U+2029` via `html.escape_js_value`).
 
-## Security & Authentication on `main`
+## Security & Authentication (`src/security.blood`)
 
-> **Unmerged branch note:** `SecurityScheme`, `FastApi.with_bearer_auth`, `FastApi.with_api_key_auth`, `extract_bearer`, and `extract_api_key` do **not** exist on `main` (they live on unmerged branch `feat/security-schemes`). Do not reference them in code targeting `main`.
+`FastApi` and `ApiDoc` both expose `.with_security_scheme(name, move scheme)`, `.with_bearer_auth(name)`, and `.with_api_key_auth(name, header_name)` backed by `OpenApiConfig.security_schemes`. Registered schemes are emitted under `components.securitySchemes`, and op-level `security` plus `401` (`$ref: "#/components/schemas/ProblemDetails"`) are added to every operation where `EndpointContract.is_public` is `false`.
+
+- **Types:** `ApiKeyIn` (`.Header`, `.Query`, `.Cookie`), `SecurityScheme` (`.HttpBearer { bearer_format, description }`, `.ApiKey { name, location, description }`), `NamedSecurityScheme { name, scheme }`.
+- **Extractors & `401` helpers:**
+  - `bloodyfast.extract_bearer(req: http.Request) -> Option<str>` (delegates to `http.Request.bearer` / `http.bearer_token`: ASCII case-insensitive `Bearer `, rejects empty tokens, whitespace, control bytes, DEL, and non-ASCII bytes)
+  - `bloodyfast.unauthorized_bearer(detail: str) -> http.Response` (`401` RFC 9457 `ProblemDetails` with `WWW-Authenticate: Bearer`)
+  - `bloodyfast.extract_api_key(req: http.Request, name: str, location: ApiKeyIn) -> Option<str>` (`.Header` via `http.api_key_header`, `.Query` via `http.parse_query_pairs`, `.Cookie` via `http.cookie_str_opt`; rejects empty/whitespace-only values)
+  - `bloodyfast.unauthorized_api_key(detail: str) -> http.Response` (`401` RFC 9457 `ProblemDetails`)
 
 ### Marking Public Routes
 
-`@http.get(path: "/", public: true)` (or `post`/`put`/`patch`/`delete`) sets `EndpointContract.is_public = true` in `pkg/http`.
+`@http.get(path: "/", public: true)` (or `post`/`put`/`patch`/`delete`) sets `EndpointContract.is_public = true` in `pkg/http`, suppressing op-level `security` and `401` in OpenAPI.
 
-### Extracting Bearer / API Key Credentials (Native `pkg/http`)
+### Enforcing Bearer / API Key in Handlers or Layers
 
-Use `pkg/http`'s real helpers directly in Rung 2 `http.App` layers or handlers receiving `@http.request(req)`:
-
-- `http.Request.bearer(req) -> Option<str>` (delegates to `http.bearer_token`)
-- `http.bearer_token(req: http.WireRequest, rx: [u8]) -> Option<str>` — matches `Bearer ` ASCII case-insensitively; rejects empty tokens, whitespace, control bytes, DEL, and non-ASCII bytes
-- `http.api_key_header(req: http.WireRequest, rx: [u8], header_name: str) -> Option<str>` — OWS-trimmed non-empty header value
-- `http.request_header(req: http.WireRequest, rx: [u8], name: str) -> Option<str>`
-
-Returning `401 Unauthorized` with RFC 9457 Problem Details and `WWW-Authenticate`:
+Built-in `BearerAuth`/`ApiKeyAuth` `http.App` guard layers are not shipped yet; enforce credentials in a Rung 2 `http.App` layer or handler receiving `@http.request(req)` using `bloodyfast`'s helpers (native `http.Request.bearer`, `http.bearer_token`, `http.api_key_header`, and `http.request_header` remain usable directly underneath):
 
 ```blood
 priv fn require_bearer(req: http.Request) -> Result<str, http.Response> {
-    match req.bearer() {
+    match bloodyfast.extract_bearer(req) {
         .Some(tok) => .Ok(tok),
-        .None => .Err(
-            http.Response.status_problem(401u16)
-                .with_added_header("WWW-Authenticate", "Bearer"),
-        ),
+        .None => .Err(bloodyfast.unauthorized_bearer("Not authenticated")),
     }
 }
 
 priv fn require_api_key(req: http.Request, header_name: str) -> Result<str, http.Response> {
-    match http.api_key_header(req.wire(), req.rx.view_of(), header_name) {
+    match bloodyfast.extract_api_key(req, header_name, .Header) {
         .Some(key) => .Ok(key),
-        .None => .Err(http.Response.status_problem(401u16)),
+        .None => .Err(bloodyfast.unauthorized_api_key("Missing API key")),
     }
 }
 ```

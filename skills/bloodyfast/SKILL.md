@@ -13,7 +13,7 @@ FastAPI-style API layer over Blood's `pkg/http`, `std.Json`, `std.JsonSchema`, `
 2. **No invented APIs:** Verify every `bloodyfast` symbol against `src/` and every `http`/`std` signature with `blood show --sig <sym>` or `.reference/blood/`.
 3. **In-memory tests only:** Test routes and middleware via `bloodyfast.TestClient` (or `http.call_req` + `http.TestReq`, or `provide { ..., http.Call.Loopback }` for generated `*.Http.Client`). Do not open real sockets in unit tests.
 4. **Verify every change:** Run `blood check && blood test` after each change (repo CI gate: `./scripts/check.sh && ./scripts/bench.sh`).
-5. **Status of auth helpers on `main`:** `FastApi.with_bearer_auth`, `FastApi.with_api_key_auth`, `SecurityScheme`, `extract_bearer`, and `extract_api_key` are **not** on `main` yet (unmerged branch `feat/security-schemes`). Today, use native `http.Request.bearer`, `http.bearer_token`, and `http.api_key_header` from `pkg/http` — see [openapi-and-security.md](references/openapi-and-security.md).
+5. **Auth helpers on `main`:** `SecurityScheme`, `NamedSecurityScheme`, `ApiKeyIn`, `FastApi`/`ApiDoc` `.with_security_scheme`, `.with_bearer_auth`, `.with_api_key_auth`, `extract_bearer`, `unauthorized_bearer`, `extract_api_key`, and `unauthorized_api_key` live in `src/security.blood` and `src/app.blood` on `main` (built-in `BearerAuth`/`ApiKeyAuth` guard layers are not implemented yet — see [openapi-and-security.md](references/openapi-and-security.md)).
 
 ## Dependencies (`package.blood` & `workspace.blood`)
 
@@ -34,7 +34,7 @@ When using `http` in a workspace, include these grants (from `workspace.blood`):
 
 ```blood
 Workspace {
-    members: [".", "examples", "benchmarks"]
+    members: [".", "examples", "benchmarks", "bench/crud/bloodyfast"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
@@ -152,7 +152,8 @@ test "hello_api routes and docs" {
 | `src/app.blood` | `FastApi`, `BuiltDocs`, `App(move docs)`, `EmptyApp` |
 | `src/docs.blood` | `DocsUi` (`.Swagger`, `.Scalar`), `DocsConfig`, `SwaggerUiConfig`, `RedocConfig`, `ScalarConfig`, `swagger_ui_html`, `redoc_html`, `scalar_html`, `swagger_ui_default_parameters`, `html_safe_json`, `DEFAULT_*_URL` |
 | `src/swagger_theme.blood` | `SwaggerTheme` (`.BloodyFast`, `.Default`), `BLOODYFAST_SWAGGER_FONTS_URL` |
-| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ApiDoc`, `SchemaRegistry` |
+| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ApiDoc` (`with_security_scheme`, `with_bearer_auth`, `with_api_key_auth`), `SchemaRegistry` |
+| `src/security.blood` | `ApiKeyIn`, `SecurityScheme`, `NamedSecurityScheme`, `extract_bearer`, `unauthorized_bearer`, `extract_api_key`, `unauthorized_api_key` |
 | `src/validation.blood` | `VALIDATION_STATUS`, `VALIDATION_TITLE`, `ValidationError`, `ValidationProblem`, `Validator` |
 | `src/validation_layer.blood` | `Validation422`, `normalize_validation_response` |
 | `src/cors.blood` | `Cors(cfg)` |
@@ -165,6 +166,6 @@ test "hello_api routes and docs" {
 | Task | Read |
 | --- | --- |
 | CRUD handlers (`GET/POST/PUT/PATCH/DELETE`), status codes, `Validator`, `ValidationProblem`, `Validation422`, `where` refinements | [references/crud-and-validation.md](references/crud-and-validation.md) |
-| `SchemaRegistry`, `ApiDoc`, `/openapi.json`, Swagger UI / Scalar / ReDoc, `public: true`, native Bearer / API-Key auth and `401` | [references/openapi-and-security.md](references/openapi-and-security.md) |
+| `SchemaRegistry`, `ApiDoc`, `/openapi.json`, Swagger UI / Scalar / ReDoc, `public: true`, `SecurityScheme`, `extract_bearer` / `extract_api_key`, `401` | [references/openapi-and-security.md](references/openapi-and-security.md) |
 | Unified stack vs standalone `Cors` / `RequestLog` / `ErrorFormat` / `Validation422`, `TestClient` / `TestResponse`, fake `Clock` & `Log` in tests | [references/middleware-and-testing.md](references/middleware-and-testing.md) |
 | Blood syntax, ownership, effects, diagnostics, traps | `.agents/skills/blood/SKILL.md` and `blood guide` |
