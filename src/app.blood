@@ -16,6 +16,7 @@ pub struct FastApi {
     pub error_policy: Option<http.ProblemPolicy> = .None,
     pub validation_422: bool = false,
     pub health_url: Option<str> = .None,
+    pub health_in_openapi: bool = false,
     pub security_schemes: Vec<NamedSecurityScheme> = [],
     pub contracts: Vec<http.ApiContract> = [],
     pub registry: SchemaRegistry = SchemaRegistry.new(),
@@ -42,6 +43,32 @@ pub fn FastApi.include_router(move app: FastApi, move contract: http.ApiContract
     app
 }
 
+/// Joins `prefix` onto `contract`'s endpoint paths and appends it to `app`.
+pub fn FastApi.include_router_with_prefix(move app: FastApi, prefix: str, move contract: http.ApiContract) -> FastApi {
+    app.contracts.push(prefix_contract(prefix, move contract))
+    app
+}
+
+/// Registers per-operation OpenAPI overrides matched by `operationId`.
+pub fn FastApi.with_operation_meta(move app: FastApi, operation: str, move meta: OperationMeta) -> FastApi {
+    upsert_operation_meta(mut app.openapi.operation_meta, OperationTarget.Operation { name: operation.clone() }, move meta)
+    app
+}
+
+/// Registers per-operation OpenAPI overrides matched by exact `(method, path)`.
+pub fn FastApi.with_route_meta(move app: FastApi, method: http.Method, path: str, move meta: OperationMeta) -> FastApi {
+    upsert_operation_meta(mut app.openapi.operation_meta, OperationTarget.Route { method, path: path.clone() }, move meta)
+    app
+}
+
+/// Enables redacted RFC 9457 errors, `422` validation normalization, and `GET /health`.
+pub fn FastApi.with_defaults(move app: FastApi) -> FastApi {
+    app
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .with_health("/health")
+}
+
 /// Enables CORS preflight handling and response headers inside [[App]].
 pub fn FastApi.with_cors(move app: FastApi, cfg: http.CorsConfig) -> FastApi {
     app.cors = .Some(clone_cors_config(cfg))
@@ -63,6 +90,12 @@ pub fn FastApi.with_validation_422(move app: FastApi) -> FastApi {
 /// Registers a built-in `GET <path>` health endpoint returning `200 {"status":"ok"}`.
 pub fn FastApi.with_health(move app: FastApi, path: str) -> FastApi {
     app.health_url = .Some(path.clone())
+    app
+}
+
+/// Includes the configured health endpoint in the emitted OpenAPI `3.1.0` specification.
+pub fn FastApi.with_health_openapi(move app: FastApi) -> FastApi {
+    app.health_in_openapi = true
     app
 }
 
@@ -104,10 +137,42 @@ pub fn FastApi.openapi_doc(app: FastApi) -> ApiDoc {
     for c in app.contracts {
         contracts.push(c.clone())
     }
+    let registry: SchemaRegistry = app.registry.clone()
+    if app.health_in_openapi {
+        if non_empty_opt(app.health_url) is .Some(hpath) {
+            if !registry.has("HealthStatus") {
+                let props = std.json.object()
+                props.push("status", json_typed("string"))
+                let req = std.buf.new<std.json.Value>()
+                req.push(json_str("status"))
+                let hs = std.json.object()
+                hs.push("type", json_str("object"))
+                hs.push("properties", std.json.ObjectBuilder.finish(move props))
+                hs.push("required", .List { items: req })
+                registry.register_schema("HealthStatus", std.json.ObjectBuilder.finish(move hs))
+            }
+            contracts.push(http.ApiContract {
+                name: "Health",
+                prefix: "/",
+                summary: "Service health probe",
+                endpoints: [
+                    http.EndpointContract {
+                        operation: "health_check",
+                        method: .Get,
+                        path: hpath,
+                        status: 200u16,
+                        summary: "Health check",
+                        is_public: true,
+                        response_type: "HealthStatus",
+                    },
+                ],
+            })
+        }
+    }
     ApiDoc {
         config,
         contracts,
-        registry: app.registry.clone(),
+        registry,
     }
 }
 
