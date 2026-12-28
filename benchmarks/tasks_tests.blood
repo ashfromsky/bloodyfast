@@ -194,3 +194,162 @@ test "task 10: security schemes and Bearer/ApiKey extractors enforce 401 and emi
         }
     }
 }
+
+priv const T_OK_ID: u32 = 1u32
+priv const T_BOOM_ID: u32 = 2u32
+
+priv layer TaskMwApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items/{id}", T_OK_ID)?
+        b.add(.Get, "/boom", T_BOOM_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == T_OK_ID {
+            return http.Response.ok("ok")
+        }
+        if req.route_id() == T_BOOM_ID {
+            return http.Response.text(500u16, "db secret=hunter2")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+priv struct TaskLogStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+}
+
+priv fn task_log_new() -> TaskLogStore {
+    TaskLogStore { inner: std.sync.Shared.new_mutex<Vec<str>>([]) }
+}
+
+priv fn task_log_snapshot(store: TaskLogStore) -> Vec<str> {
+    std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(
+        store.inner,
+        |mut entries: Vec<str>| -> Vec<str> {
+            let out: Vec<str> = Vec.with_capacity(entries.len())
+            for e in entries {
+                out.push(e.clone())
+            }
+            out
+        },
+    )
+}
+
+priv fn task_log_close(move store: TaskLogStore) {
+    let TaskLogStore { inner } = move store
+    std.sync.Shared.release_mutex<Vec<str>>(move inner)
+}
+
+priv layer TaskCaptureLog(store: TaskLogStore): std.Log {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+
+    fn emit(
+        level: std.log.Level,
+        target: str,
+        _ctx: Option<std.log.SpanContext>,
+        msg: str,
+        fields: [std.log.Field],
+    ) {
+        let line: str = "${target}:${msg}:${level}"
+        for f in fields {
+            match f {
+                .Str(k, v) => { line.push("|${k}=${v}") },
+                .Uint(k, v) => { line.push("|${k}=${v}") },
+                _ => {},
+            }
+        }
+        std.sync.Shared.with_mutex<Vec<str>, ()>(
+            store.inner,
+            |mut entries: Vec<str>| -> () { entries.push(move line) },
+        )
+    }
+
+    fn begin_span(
+        _level: std.log.Level,
+        _target: str,
+        _parent: Option<std.log.SpanContext>,
+        _name: str,
+        _fields: [std.log.Field],
+    ) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+test "task 07: ErrorFormat normalizes 404/405 preserving Allow and redacts 5xx details" {
+    provide { TaskMwApp, bloodyfast.ErrorFormat(.Redact) } {
+        let client = bloodyfast.TestClient.new()
+        let boom = client.get("/boom").assert_problem(500u16)
+        assert boom.json<http.ProblemDetails>()?.detail == ""
+        assert !boom.text().contains("hunter2")
+
+        let _ = client.get("/missing").assert_problem(404u16)
+        let bad_method = client.send(http.TestReq.post("/boom")).assert_problem(405u16)
+        assert (bad_method.header("allow") ?? "").contains("GET")
+    }
+    provide { TaskMwApp, bloodyfast.ErrorFormat(.IncludeDetails) } {
+        let boom = bloodyfast.TestClient.new().get("/boom").assert_problem(500u16)
+        assert boom.json<http.ProblemDetails>()?.detail == "db secret=hunter2"
+    }
+}
+
+test "task 08: Cors handles preflight, allowed/denied origins, credentials, Vary, and error responses" {
+    let cfg = http.CorsConfig {
+        allow_origins: ["https://app.example.com"],
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Authorization, Content-Type",
+        allow_credentials: true,
+    }
+    provide { TaskMwApp, bloodyfast.Cors(cfg) } {
+        let ok_origin = bloodyfast.TestClient.new().with_header("Origin", "https://app.example.com")
+        let evil_origin = bloodyfast.TestClient.new().with_header("Origin", "https://evil.example.com")
+
+        let preflight = ok_origin
+            .with_header("Access-Control-Request-Method", "POST")
+            .options("/items/1")
+            .assert_status(204u16)
+        assert preflight.header("access-control-allow-origin") == .Some("https://app.example.com")
+        assert preflight.header("access-control-allow-credentials") == .Some("true")
+        assert preflight.header("vary") == .Some("Origin")
+
+        let denied_pre = evil_origin
+            .with_header("Access-Control-Request-Method", "POST")
+            .options("/items/1")
+        assert denied_pre.header("access-control-allow-origin") is .None
+        assert denied_pre.header("vary") == .Some("Origin")
+
+        let ok = ok_origin.get("/items/1").assert_status(200u16)
+        assert ok.header("access-control-allow-origin") == .Some("https://app.example.com")
+
+        let denied = evil_origin.get("/items/1").assert_status(200u16)
+        assert denied.header("access-control-allow-origin") is .None
+        assert denied.header("vary") == .Some("Origin")
+
+        let err = ok_origin.get("/missing").assert_status(404u16)
+        assert err.header("access-control-allow-origin") == .Some("https://app.example.com")
+    }
+}
+
+test "task 09: RequestLog records method, path, status, and duration without leaking query or Authorization" {
+    let store = task_log_new()
+    defer task_log_close(move store)
+    provide { std.sys.Clock.Test, TaskCaptureLog(store), TaskMwApp, bloodyfast.RequestLog } {
+        std.sys.Clock.Test.set_step(std.time.Duration { ns: 25_000_000 })
+        let client = bloodyfast.TestClient.new()
+        let _ = client.with_bearer("top-secret").get("/items/42?token=supersecret").assert_status(200u16)
+        let _ = client.get("/missing").assert_status(404u16)
+        let _ = client.get("/boom").assert_status(500u16)
+    }
+    let entries = task_log_snapshot(store)
+    assert entries.len() == 3u64
+    assert entries[0].contains("method=GET") && entries[0].contains("path=/items/42")
+    assert entries[0].contains("status=200") && entries[0].contains("duration_ns=25000000")
+    assert !entries[0].contains("supersecret") && !entries[0].contains("top-secret")
+    assert entries[1].contains("status=404") && entries[1].contains("Warn")
+    assert entries[2].contains("status=500") && entries[2].contains("Error")
+}

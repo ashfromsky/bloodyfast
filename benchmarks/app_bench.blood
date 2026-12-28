@@ -251,3 +251,76 @@ pub fn bench_security_auth(mut b: std.perf.Bencher) -> u64 {
         }
     }
 }
+
+priv const BENCH_OK_ID: u32 = 1u32
+priv const BENCH_BOOM_ID: u32 = 2u32
+
+priv layer BenchMwApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/items/{id}", BENCH_OK_ID)?
+        b.add(.Get, "/boom", BENCH_BOOM_ID)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        if req.route_id() == BENCH_OK_ID {
+            return http.Response.ok("ok")
+        }
+        if req.route_id() == BENCH_BOOM_ID {
+            return http.Response.text(500u16, "db secret=hunter2")
+        }
+        http.Response.status(404u16)
+    }
+}
+
+pub fn bench_error_format(mut b: std.perf.Bencher) -> u64 {
+    provide { BenchMwApp, bloodyfast.ErrorFormat(.Redact) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let boom = http.call_req(http.TestReq.get("/boom"))
+            assert boom.status == 500u16
+            h = hash_test_res(h, boom)
+
+            let bad_method = http.call_req(http.TestReq.post("/boom"))
+            assert bad_method.status == 405u16
+            h = hash_test_res(h, bad_method)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
+
+pub fn bench_cors_middleware(mut b: std.perf.Bencher) -> u64 {
+    let cfg = http.CorsConfig {
+        allow_origins: ["https://app.example.com"],
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Authorization, Content-Type",
+        allow_credentials: true,
+    }
+    provide { BenchMwApp, bloodyfast.Cors(cfg) } {
+        let last: u64 = 0u64
+        while b.step() {
+            let h: u64 = FNV_OFFSET
+            let preflight = http.call_req(
+                http.TestReq.options("/items/1")
+                    .header("Origin", "https://app.example.com")
+                    .header("Access-Control-Request-Method", "POST"),
+            )
+            assert preflight.status == 204u16
+            h = hash_test_res(h, preflight)
+
+            let ok = http.call_req(
+                http.TestReq.get("/items/1").header("Origin", "https://app.example.com"),
+            )
+            assert ok.status == 200u16
+            h = hash_test_res(h, ok)
+
+            last = std.u64.black_box(h)
+        }
+        last
+    }
+}
