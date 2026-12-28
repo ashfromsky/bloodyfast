@@ -1,23 +1,29 @@
 namespace hello_api
 
-test "example: hello_api serves routes, openapi.json, /docs, and /redoc in memory" {
+test "example: hello_api serves routes, health, openapi.json, /docs, and /redoc via TestClient" {
     let app = build_app()
     provide { ItemsApiLive, ItemsApi.Http.App } {
         provide { bloodyfast.App(move app) } {
-            let root_res = http.call(.Get, "/")
-            assert root_res.status == 200u16
-            let root_body = match root_res.body { .Text(t) => t.clone(), _ => "" }
-            assert root_body.contains("Hello World")
+            let client = bloodyfast.TestClient.new()
 
-            let item_res = http.call(.Get, "/items/42?q=blood")
-            assert item_res.status == 200u16
-            let item_body = match item_res.body { .Text(t) => t.clone(), _ => "" }
-            assert item_body.contains("\"item_id\":42")
-            assert item_body.contains("\"q\":\"blood\"")
+            let root = client.get("/").assert_status(200u16).assert_contains("Hello World")
+            assert root.json<Message>()?.message == "Hello World"
+            assert root.header("access-control-allow-origin") == .Some("*")
 
-            assert http.call(.Get, "/openapi.json").status == 200u16
-            assert http.call(.Get, "/docs").status == 200u16
-            assert http.call(.Get, "/redoc").status == 200u16
+            let item = client.get("/items/42?q=blood").assert_status(200u16)
+            assert item.json<ItemResponse>()? == ItemResponse { item_id: 42u64, q: .Some("blood") }
+
+            let _ = client.get("/health")
+                .assert_status(200u16)
+                .assert_contains("{\"status\":\"ok\"}")
+
+            let _ = client.get("/openapi.json").assert_status(200u16)
+            let _ = client.get("/docs").assert_status(200u16)
+            let _ = client.get("/redoc").assert_status(200u16)
+            let _ = client.get("/missing").assert_problem(404u16)
+            let _ = client.get("/items/not-a-number")
+                .assert_problem(422u16)
+                .assert_validation_field("path")
         }
     }
 }
