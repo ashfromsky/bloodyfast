@@ -1,0 +1,277 @@
+namespace crud_bloodyfast
+
+priv const BEARER_TOKEN: str = "secret-token"
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Item {
+    pub id: u64,
+    pub name: str,
+    pub price: i64,
+    pub in_stock: bool,
+}
+
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct ItemInput {
+    pub name: str,
+    pub price: i64,
+    pub in_stock: bool = true,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ItemError {
+    NotFound,
+}
+
+impl http.Status for ItemError {
+    fn status(e: Self) -> u16 {
+        match e {
+            ItemError.NotFound => 404u16,
+        }
+    }
+}
+
+priv struct ItemState {
+    priv next_id: u64,
+    priv items: Vec<Item>,
+}
+
+pub struct ItemStore {
+    priv inner: std.sync.Shared<std.sync.Mutex<ItemState>>,
+}
+
+pub fn ItemStore.new() -> ItemStore {
+    let items: Vec<Item> = [
+        Item { id: 1u64, name: "Widget", price: 1000i64, in_stock: true },
+        Item { id: 2u64, name: "Gadget", price: 2500i64, in_stock: false },
+    ]
+    ItemStore {
+        inner: std.sync.Shared.new_mutex<ItemState>(ItemState { next_id: 3u64, items }),
+    }
+}
+
+pub fn ItemStore.close(move store: ItemStore) {
+    let ItemStore { inner } = move store
+    std.sync.Shared.release_mutex<ItemState>(move inner)
+}
+
+priv fn clone_item(item: Item) -> Item {
+    Item {
+        id: item.id,
+        name: item.name.clone(),
+        price: item.price,
+        in_stock: item.in_stock,
+    }
+}
+
+priv fn validate_input(input: ItemInput) -> Result<(), bloodyfast.ValidationProblem> {
+    let v = bloodyfast.Validator.new()
+    v.min_len(["body", "name"], input.name, 1u64)
+    v.max_len(["body", "name"], input.name, 100u64)
+    v.gt<i64>(["body", "price"], input.price, 0i64)
+    v.finish()
+}
+
+priv fn is_authorized(req: http.Request) -> bool {
+    match bloodyfast.extract_bearer(req) {
+        .Some(tok) => tok == BEARER_TOKEN,
+        .None => false,
+    }
+}
+
+@derive(http.Api)
+@http.Api(prefix: "/items", description: "Item CRUD operations")
+pub service ItemsApi {
+    @http.get(path: "/", public: true)
+    fn list_items() -> Vec<Item>
+
+    @http.get(path: "/{id}", public: true)
+    fn get_item(id: u64) -> Item fails { ItemError }
+
+    @http.post(path: "/", status: 201)
+    fn create_item(input: ItemInput) -> http.Response
+
+    @http.put(path: "/{id}")
+    fn update_item(id: u64, input: ItemInput) -> http.Response
+
+    @http.delete(path: "/{id}", status: 204)
+    fn delete_item(id: u64) -> () fails { ItemError }
+}
+
+pub layer ItemsApiLive(store: ItemStore): ItemsApi {
+    fn list_items() -> Vec<Item> {
+        std.sync.Shared.with_mutex<ItemState, Vec<Item>>(
+            store.inner,
+            |mut state: ItemState| -> Vec<Item> {
+                let out: Vec<Item> = Vec.with_capacity(state.items.len())
+                for item in state.items {
+                    out.push(clone_item(item))
+                }
+                out
+            },
+        )
+    }
+
+    fn get_item(id: u64) -> Item fails { ItemError } {
+        let found: Option<Item> = std.sync.Shared.with_mutex<ItemState, Option<Item>>(
+            store.inner,
+            |mut state: ItemState| -> Option<Item> {
+                for item in state.items {
+                    if item.id == id {
+                        return .Some(clone_item(item))
+                    }
+                }
+                .None
+            },
+        )
+        match found {
+            .Some(item) => item,
+            .None => fail .NotFound,
+        }
+    }
+
+    fn create_item(input: ItemInput) -> http.Response {
+        if validate_input(input) is .Err(prob) {
+            return prob.into_response()
+        }
+        let created: Item = std.sync.Shared.with_mutex<ItemState, Item>(
+            store.inner,
+            |mut state: ItemState| -> Item {
+                let id: u64 = state.next_id
+                state.next_id = id + 1u64
+                let item = Item {
+                    id,
+                    name: input.name.clone(),
+                    price: input.price,
+                    in_stock: input.in_stock,
+                }
+                state.items.push(clone_item(item))
+                item
+            },
+        )
+        http.Response.json<Item>(201u16, created)
+    }
+
+    fn update_item(id: u64, input: ItemInput) -> http.Response {
+        if validate_input(input) is .Err(prob) {
+            return prob.into_response()
+        }
+        let updated: Option<Item> = std.sync.Shared.with_mutex<ItemState, Option<Item>>(
+            store.inner,
+            |mut state: ItemState| -> Option<Item> {
+                for i in 0..state.items.len() {
+                    if state.items[i].id == id {
+                        let next = Item {
+                            id,
+                            name: input.name.clone(),
+                            price: input.price,
+                            in_stock: input.in_stock,
+                        }
+                        state.items[i] = clone_item(next)
+                        return .Some(next)
+                    }
+                }
+                .None
+            },
+        )
+        match updated {
+            .Some(item) => http.Response.json<Item>(200u16, item),
+            .None => http.Response.status_problem(404u16),
+        }
+    }
+
+    fn delete_item(id: u64) -> () fails { ItemError } {
+        let removed: bool = std.sync.Shared.with_mutex<ItemState, bool>(
+            store.inner,
+            |mut state: ItemState| -> bool {
+                for i in 0..state.items.len() {
+                    if state.items[i].id == id {
+                        let next: Vec<Item> = Vec.with_capacity(state.items.len() - 1u64)
+                        for j in 0..state.items.len() {
+                            if j != i {
+                                next.push(clone_item(state.items[j]))
+                            }
+                        }
+                        state.items = next
+                        return true
+                    }
+                }
+                false
+            },
+        )
+        if !removed {
+            fail .NotFound
+        }
+    }
+}
+
+pub layer BearerGuard: http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let is_mutating: bool = match req.head.method {
+            .Post | .Put | .Delete => true,
+            _ => false,
+        }
+        if is_mutating && req.match_status == 200u16 && !is_authorized(req) {
+            return bloodyfast.unauthorized_bearer("Not authenticated")
+        }
+        http.App.handle(mut req)
+    }
+}
+
+pub fn build_app() -> bloodyfast.BuiltDocs {
+    bloodyfast.FastApi {
+        openapi: bloodyfast.OpenApiConfig {
+            title: "CRUD Benchmark API",
+            version: "1.0.0",
+            description: "BloodyFast CRUD service for parity and performance benchmarking.",
+        },
+        docs: bloodyfast.DocsConfig { docs_ui: .Swagger },
+    }
+        .include_router(ItemsApi.Http.contract())
+        .with_schema<Item>("Item")
+        .with_schema<ItemInput>("ItemInput")
+        .with_bearer_auth("BearerAuth")
+        .with_cors(http.CorsConfig {
+            allow_origins: ["*"],
+            allow_methods: "GET, POST, PUT, DELETE, OPTIONS",
+            allow_headers: "Authorization, Content-Type",
+        })
+        .with_error_format(.Redact)
+        .with_validation_422()
+        .with_health("/health")
+        .build()
+}
+
+priv fn resolve_port() -> u16 needs { std.sys.Env } {
+    match std.sys.Env.var("PORT") {
+        .Some(raw) => {
+            let parsed: u64 = std.num.parse_u64(raw.trim()) catch {
+                std.Malformed { .. } | std.Overflow { .. } => return 8000u16,
+            }
+            if parsed >= 1u64 && parsed <= 65535u64 {
+                parsed.to_u16()
+            } else {
+                8000u16
+            }
+        },
+        .None => 8000u16,
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let port: u16 = resolve_port()
+        let store = ItemStore.new()
+        defer store.close()
+        let app = build_app()
+        provide { ItemsApiLive(store), ItemsApi.Http.App, BearerGuard } {
+            provide { bloodyfast.App(move app) } {
+                std.sys.Stdio.write_out("Listening on http://127.0.0.1:${port}\n")?
+                http.serve(port)?
+            }
+        }
+    }
+}
