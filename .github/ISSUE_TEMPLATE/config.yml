@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private)
+    url: https://github.com/ashfromsky/bloodyfast/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: FastAPI Parity Matrix
+    url: https://github.com/ashfromsky/bloodyfast/blob/main/docs/fastapi-parity.md
+    about: Check current MVP status and planned features before opening a request.
