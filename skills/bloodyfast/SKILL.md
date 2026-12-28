@@ -173,14 +173,14 @@ test "hello_api routes and docs" {
 | File | Exported Symbols |
 | --- | --- |
 | `src/bloodyfast.blood` | `VERSION` (`"0.1.0"`) |
-| `src/app.blood` | `FastApi`, `BuiltDocs`, `App(move docs)`, `EmptyApp` |
+| `src/app.blood` | `FastApi` (`include_router_with_prefix`, `with_operation_meta`, `with_route_meta`, `with_health_openapi`, `with_defaults`), `BuiltDocs`, `App(move docs)`, `EmptyApp` |
 | `src/docs.blood` | `DocsUi` (`.Swagger`, `.Scalar`), `DocsConfig`, `SwaggerUiConfig`, `RedocConfig`, `ScalarConfig`, `swagger_ui_html`, `redoc_html`, `scalar_html`, `swagger_ui_default_parameters`, `html_safe_json`, `DEFAULT_*_URL` |
 | `src/swagger_theme.blood` | `SwaggerTheme` (`.BloodyFast`, `.Default`), `BLOODYFAST_SWAGGER_FONTS_URL` |
-| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ApiDoc` (`with_security_scheme`, `with_bearer_auth`, `with_api_key_auth`), `SchemaRegistry` |
+| `src/openapi/*.blood` | `OpenApiConfig`, `OpenApiServer`, `OpenApiTag`, `ExtraResponse`, `OperationMeta`, `OperationTarget`, `OperationMetaRule`, `prefix_contract`, `ApiDoc` (`with_contract_prefix`, `with_operation_meta`, `with_route_meta`, `with_security_scheme`, `with_bearer_auth`, `with_api_key_auth`), `SchemaRegistry` |
 | `src/security.blood` | `ApiKeyIn`, `SecurityScheme`, `NamedSecurityScheme`, `AuthPolicy`, `BearerAuth`, `ApiKeyAuth`, `secure_eq`, `forbidden`, `extract_bearer`, `unauthorized_bearer`, `extract_api_key`, `unauthorized_api_key` |
 | `src/validation.blood` | `VALIDATION_STATUS`, `VALIDATION_TITLE`, `ValidationError`, `ValidationProblem`, `Validator` |
 | `src/validation_layer.blood` | `Validation422`, `normalize_validation_response` |
-| `src/cors.blood` | `Cors(cfg)` |
+| `src/cors.blood` | `Cors(cfg)`, `cors_permissive()` |
 | `src/errors.blood` | `ErrorFormat(policy)` |
 | `src/logging.blood` | `RequestLog` |
 | `src/testclient.blood` | `TestClient`, `TestResponse` |

@@ -8,7 +8,7 @@ All `bloodyfast` symbols match `src/openapi/*.blood`, `src/docs.blood`, `src/swa
 
 - **Methods:** `SchemaRegistry.new()`, `.register<T: std.JsonSchema>(mut r, name)`, `.register_schema(mut r, name, move schema)`, `.with<T>(move r, name)`, `.with_schema(move r, name, move schema)`, `.has(r, name) -> bool`, `.lookup(r, name) -> Option<std.json.Value>`, `.len(r) -> u64`.
 - **Re-registration:** Registering an existing `name` replaces its schema in place.
-- **Built-in resolution (`resolve_type_schema`):** `bool`, `str`, `f32`/`f64`, `u8`–`u64`, `i8`–`i64`, `[u8]`/`Vec<u8>` (`format: "binary"`), `With<T>`, `Option<T>` (`anyOf: [T, {"type":"null"}]`), `Vec<T>`, `Map<K, V>`/`std.Map<K, V>` (`additionalProperties`), and registered names as `{"$ref":"#/components/schemas/..."}` (escaping `~` -> `~0`, `/` -> `~1`).
+- **Built-in resolution (`resolve_type_schema`):** `bool`, `str`, `f32`/`f64`, `u8`–`u64`, `i8`–`i64`, `[u8]`/`Vec<u8>` (`format: "binary"`), `With<T>`, `Option<T>` / `std.FieldPatch<T>` (`anyOf: [T, {"type":"null"}]`), `Vec<T>`, `Set<T>` / `std.Set<T>` (`uniqueItems: true`), `Map<K, V>` / `std.Map<K, V>` / `SecureMap<K, V>` / `std.SecureMap<K, V>` / `OrderedMap<K, V>` / `std.OrderedMap<K, V>` (`additionalProperties`), and registered names as `{"$ref":"#/components/schemas/..."}` (escaping `~` -> `~0`, `/` -> `~1`).
 - **Query-struct expansion:** Optional (`!p.required`) `@http.query_struct` parameters expand their registered schema's `properties` into individual query parameters.
 
 Register schemas via `FastApi.with_schema<T>("Name")` / `.with_raw_schema("Name", move schema)` or directly on `ApiDoc`.
@@ -35,7 +35,9 @@ let json_val: std.json.Value = doc.to_value()
 ```
 
 - When `include_problem_response: true` (default), operations with inputs emit `responses["422"]` -> `$ref: "#/components/schemas/ValidationProblem"` (auto-adding `ValidationError` and `ValidationProblem` to `components.schemas`), and operations with `fails { ... }` emit `responses["default"]` -> `$ref: "#/components/schemas/ProblemDetails"`.
-- **Mounted routers:** `@http.mount(path: "/items")` does not rewrite child `ApiContract.path` automatically; prefix child contracts before `.include_router(...)` (see `prefix_contract` in `benchmarks/reference_api.blood`).
+- **Mounted routers & prefixes:** `@http.mount(path: "/items")` does not rewrite child `ApiContract.path` automatically; use `bloodyfast.prefix_contract("/items", Child.Http.contract())` (also reusable for `AuthPolicy.from_contract(...)`), `FastApi.include_router_with_prefix("/items", ...)`, or `ApiDoc.with_contract_prefix("/items", ...)`.
+- **Per-operation overrides:** Use `.with_operation_meta(op, OperationMeta { ... })` or `.with_route_meta(method, path, OperationMeta { ... })` on `FastApi`/`ApiDoc` to override `tags`, `summary`, `description`, `deprecated`, `response_type` (restores JSON schema for handlers returning `http.Response`), `extra_responses` (`ExtraResponse` — overrides matching `2xx`/`401`/`422` without duplicate keys), and per-op `security` (`.Some([])` clears global security for that operation).
+- **Documenting `/health`:** `FastApi.with_health_openapi()` adds `GET <health_url>` (public, `HealthStatus` schema) to OpenAPI without changing default output when disabled.
 
 ## `/openapi.json`, `/docs` (Swagger UI / Scalar), and `/redoc`
 

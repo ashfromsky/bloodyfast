@@ -7,7 +7,7 @@ Acceptance tasks track expected `bloodyfast` behavior across every implemented a
 | ID | Task | Verifies | Benchmark |
 | --- | --- | --- | --- |
 | T01 | Multi-router CRUD & typed extractors | `@http.mount`, path/query-struct/header/`Vec` query params, JSON body, `http.With` `201`, `fails` -> `404` | `bench_app_crud_roundtrip` |
-| T02 | OpenAPI 3.1 contract generation | `info`, `servers`, `tags`, multi-router `paths`, `components.schemas`, `ProblemDetails` | `bench_openapi_build` |
+| T02 | OpenAPI 3.1 contract generation & overrides | `info`, `servers`, `tags`, multi-router `paths`, `components.schemas`, `ProblemDetails`, `prefix_contract` / `include_router_with_prefix`, `OperationMeta` (`tags`, `summary`, `description`, `deprecated`, `response_type`, `extra_responses`, per-op `security`), `with_health_openapi` | `bench_openapi_build`, `bench_openapi_meta` |
 | T03 | Docs endpoints & HTTP semantics | `GET /openapi.json`, `GET /docs`, `GET /redoc`, `POST /docs` -> `405`, unknown route -> `404` | `bench_app_docs_routes` |
 | T04 | Alternate docs UI & XSS escaping | Scalar HTML, `init_oauth`/`title`/`openapi_url` escaping in Swagger UI | `bench_docs_swagger_html`, `bench_docs_redoc_and_scalar_html` |
 | T05 | Deterministic benchmark oracle | Repeated OpenAPI builds emit identical JSON and non-zero FNV-1a digest | `bench_openapi_build` |
