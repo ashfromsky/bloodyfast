@@ -374,3 +374,28 @@ test "task 10b: BearerAuth and ApiKeyAuth enforce AuthPolicy.from_contract with 
         assert anon.get("/public").assert_status(200u16).text() == "ok"
     }
 }
+
+test "task 02b: include_router_with_prefix, OperationMeta, and with_health_openapi emit complete schema" {
+    let raw: str = bloodyfast.FastApi {
+        openapi: bloodyfast.OpenApiConfig { title: "Meta Task API", version: "1.0.0" },
+    }
+        .include_router_with_prefix("/v1/items", ItemsApi.Http.contract())
+        .with_schema<Item>("Item")
+        .with_schema<CreateItem>("CreateItem")
+        .with_schema<ItemFilter>("ItemFilter")
+        .with_defaults()
+        .with_health_openapi()
+        .with_operation_meta("create", bloodyfast.OperationMeta {
+            tags: .Some(["Inventory"]),
+            deprecated: true,
+            response_type: .Some("Item"),
+        })
+        .openapi()
+    let doc: std.json.Value = std.json.Value.parse(raw)?
+    let paths = obj_get(doc, "paths")
+    assert obj_get(obj_get(paths, "/health"), "get").is_object()
+    let post_op = obj_get(obj_get(paths, "/v1/items"), "post")
+    assert obj_get(post_op, "deprecated").as_bool() == .Some(true)
+    assert obj_get(post_op, "tags").at(0)?.as_str() == .Some("Inventory")
+    assert obj_get(obj_get(doc, "components"), "schemas").get_view("HealthStatus") is .Some(_)
+}

@@ -318,3 +318,85 @@ test "openapi: emits components.securitySchemes and applies security only to non
     assert must_obj_get(must_obj_get(app_schemes, "CookieKey"), "in").as_str() == .Some("cookie")
     assert must_obj_get(must_obj_get(app_schemes, "BearerAuth"), "bearerFormat").as_str() == .Some("JWT")
 }
+
+@derive(http.Api)
+priv service RawResponseApi {
+    @http.post(path: "/", status: 201)
+    fn create_raw(input: CreateItem) -> http.Response
+
+    @http.get(path: "/{id}", public: true)
+    fn read_patch(id: u64) -> std.FieldPatch<Item>
+
+    @http.get(path: "/anon")
+    fn read_anon() -> str
+}
+
+test "openapi: prefix_contract, OperationMeta overrides, and extended container schemas" {
+    let prefixed = prefix_contract("/v1/items/", RawResponseApi.Http.contract())
+    assert prefixed.prefix == "/v1/items"
+    assert prefixed.endpoints[0].path == "/v1/items"
+    assert prefixed.endpoints[1].path == "/v1/items/{id}"
+
+    let doc = ApiDoc.new(OpenApiConfig { title: "Meta API" })
+        .with_contract_prefix("/v1/items", RawResponseApi.Http.contract())
+        .with_schema<Item>("Item")
+        .with_schema<CreateItem>("CreateItem")
+        .with_bearer_auth("BearerAuth")
+        .with_api_key_auth("ApiKeyAuth", "X-API-Key")
+        .with_operation_meta("create_raw", OperationMeta {
+            tags: .Some(["Inventory"]),
+            summary: .Some("Create item"),
+            description: .Some("Returns created item even from http.Response"),
+            deprecated: true,
+            response_type: .Some("Item"),
+            extra_responses: [
+                ExtraResponse { status: 409u16, description: "Conflict", schema_type: .Some("ProblemDetails") },
+                ExtraResponse { status: 422u16, description: "Custom Validation", schema_type: .Some("ValidationProblem") },
+            ],
+            security: .Some(["BearerAuth"]),
+        })
+        .with_route_meta(.Get, "/v1/items/anon", OperationMeta {
+            security: .Some([]),
+        })
+
+    let parsed = std.json.Value.parse(doc.to_json())?
+    let paths = must_obj_get(parsed, "paths")
+    let post_op = must_obj_get(must_obj_get(paths, "/v1/items"), "post")
+    assert must_obj_get(post_op, "summary").as_str() == .Some("Create item")
+    assert must_obj_get(post_op, "description").as_str() == .Some("Returns created item even from http.Response")
+    assert must_obj_get(post_op, "deprecated").as_bool() == .Some(true)
+    assert must_obj_get(post_op, "tags").at(0)?.as_str() == .Some("Inventory")
+    assert must_obj_get(post_op, "security").len() == 1
+    assert must_obj_get(must_obj_get(post_op, "security").at(0)?, "BearerAuth").len() == 0
+
+    let post_201 = must_obj_get(must_obj_get(post_op, "responses"), "201")
+    let post_ref = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(post_201, "content"), "application/json"), "schema"),
+        "$$ref",
+    )
+    assert post_ref.as_str() == .Some("#/components/schemas/Item")
+    let post_409 = must_obj_get(must_obj_get(post_op, "responses"), "409")
+    assert must_obj_get(post_409, "description").as_str() == .Some("Conflict")
+    let post_422 = must_obj_get(must_obj_get(post_op, "responses"), "422")
+    assert must_obj_get(post_422, "description").as_str() == .Some("Custom Validation")
+
+    let get_patch = must_obj_get(must_obj_get(paths, "/v1/items/{id}"), "get")
+    let patch_schema = must_obj_get(
+        must_obj_get(must_obj_get(must_obj_get(must_obj_get(get_patch, "responses"), "200"), "content"), "application/json"),
+        "schema",
+    )
+    assert must_obj_get(patch_schema, "anyOf").len() == 2
+
+    let anon_op = must_obj_get(must_obj_get(paths, "/v1/items/anon"), "get")
+    assert must_obj_get(anon_op, "security").is_null()
+    assert must_obj_get(parsed, "tags").len() == 2
+
+    let empty_reg = SchemaRegistry.new()
+    let set_schema = resolve_type_schema("std.Set<u64>", empty_reg, 0)
+    assert must_obj_get(set_schema, "uniqueItems").as_bool() == .Some(true)
+    assert must_obj_get(must_obj_get(set_schema, "items"), "type").as_str() == .Some("integer")
+    let nested_map = resolve_type_schema("std.SecureMap<str, std.OrderedMap<str, u32>>", empty_reg, 0)
+    assert must_obj_get(nested_map, "type").as_str() == .Some("object")
+    assert must_obj_get(must_obj_get(nested_map, "additionalProperties"), "type").as_str() == .Some("object")
+    assert must_obj_get(must_obj_get(must_obj_get(nested_map, "additionalProperties"), "additionalProperties"), "type").as_str() == .Some("integer")
+}

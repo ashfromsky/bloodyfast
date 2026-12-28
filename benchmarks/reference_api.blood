@@ -144,25 +144,10 @@ pub fn reference_openapi_config() -> bloodyfast.OpenApiConfig {
     }
 }
 
-priv fn prefix_contract(prefix: str, move c: http.ApiContract) -> http.ApiContract {
-    let eps: Vec<http.EndpointContract> = []
-    for ep in c.endpoints {
-        let next = ep.clone()
-        next.path = if ep.path == "/" { prefix.clone() } else { "${prefix}${ep.path}" }
-        eps.push(move next)
-    }
-    http.ApiContract {
-        name: c.name.clone(),
-        prefix: prefix.clone(),
-        summary: c.summary.clone(),
-        endpoints: eps,
-    }
-}
-
 pub fn reference_contracts() -> Vec<http.ApiContract> {
     [
-        prefix_contract("/items", ItemsApi.Http.contract()),
-        prefix_contract("/search", SearchApi.Http.contract()),
+        bloodyfast.prefix_contract("/items", ItemsApi.Http.contract()),
+        bloodyfast.prefix_contract("/search", SearchApi.Http.contract()),
     ]
 }
 

@@ -348,3 +348,27 @@ pub fn bench_security_guards(mut b: std.perf.Bencher) -> u64 {
         last
     }
 }
+
+pub fn bench_openapi_meta(mut b: std.perf.Bencher) -> u64 {
+    let last: u64 = 0u64
+    while b.step() {
+        let raw: str = bloodyfast.FastApi {
+            openapi: bloodyfast.OpenApiConfig { title: "Meta Bench", version: "1.0.0" },
+        }
+            .include_router_with_prefix("/v1/items", ItemsApi.Http.contract())
+            .with_schema<Item>("Item")
+            .with_schema<CreateItem>("CreateItem")
+            .with_schema<ItemFilter>("ItemFilter")
+            .with_defaults()
+            .with_health_openapi()
+            .with_operation_meta("create", bloodyfast.OperationMeta {
+                tags: .Some(["Inventory"]),
+                deprecated: true,
+                response_type: .Some("Item"),
+            })
+            .openapi()
+        assert raw.len() > 0u64
+        last = std.u64.black_box(fnv_str(FNV_OFFSET, raw))
+    }
+    last
+}

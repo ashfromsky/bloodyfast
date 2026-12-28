@@ -427,3 +427,42 @@ test "app: health endpoint defaults to disabled" {
         }
     }
 }
+
+test "app: with_defaults, cors_permissive, include_router_with_prefix, with_health_openapi, and route meta" {
+    let built = FastApi {
+        openapi: OpenApiConfig { title: "Presets API", version: "1.0.0" },
+    }
+        .include_router_with_prefix("/api", HelloApi.Http.contract())
+        .with_schema<Greeting>("Greeting")
+        .with_cors(cors_permissive())
+        .with_defaults()
+        .with_health_openapi()
+        .with_route_meta(.Get, "/api/users/{name}", OperationMeta {
+            deprecated: true,
+            summary: .Some("Deprecated greeting"),
+        })
+        .build()
+
+    let spec = std.json.Value.parse(built.openapi_json)?
+    let paths = must_obj_get(spec, "paths")
+    let health_op = must_obj_get(must_obj_get(paths, "/health"), "get")
+    assert must_obj_get(health_op, "summary").as_str() == .Some("Health check")
+    assert must_obj_get(must_obj_get(must_obj_get(spec, "components"), "schemas"), "HealthStatus").is_object()
+    let user_op = must_obj_get(must_obj_get(paths, "/api/users/{name}"), "get")
+    assert must_obj_get(user_op, "deprecated").as_bool() == .Some(true)
+    assert must_obj_get(user_op, "summary").as_str() == .Some("Deprecated greeting")
+
+    provide { EmptyApp, App(move built) } {
+        let client = TestClient.new()
+        let health = client.get("/health").assert_status(200u16)
+        assert health.header("access-control-allow-origin") == .Some("*")
+        let _ = client.get("/missing").assert_problem(404u16)
+        let pre = client
+            .with_header("Origin", "https://example.com")
+            .with_header("Access-Control-Request-Method", "GET")
+            .with_header("Access-Control-Request-Headers", "Authorization, Content-Type")
+            .options("/health")
+            .assert_status(204u16)
+        assert pre.header("access-control-allow-origin") == .Some("*")
+    }
+}
